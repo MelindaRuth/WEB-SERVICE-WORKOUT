@@ -104,6 +104,8 @@ Semua konfigurasi dibaca dari variabel lingkungan. **Jangan** commit `.env`
 | `DB_AUTOSYNC`      | `true`                    | `true` → sync tabel saat startup; `false` → andalkan `npm run migrate` |
 | `GEMINI_API_KEY`   | `AIza...`                 | Kunci API Gemini. **Placeholder** → jalur Premium mengembalikan 502 + fallback |
 | `GEMINI_MODEL`     | `gemini-1.5-flash`        | Model Gemini yang dipakai                                         |
+| `GEMINI_IMAGE_MODEL` | `gemini-nano-banana-2.1` | Model Gemini Image untuk membuat gambar exercise di Admin         |
+| `GEMINI_IMAGE_TIMEOUT_MS` | `90000`            | Batas waktu generate gambar (ms)                                   |
 | `GEMINI_TIMEOUT_MS`| `8000`                    | Batas waktu panggilan Gemini (ms). Melewati → 504 + fallback       |
 | `DETIK_PER_REP`    | `3`                       | Estimasi detik/repetisi untuk hitung kalori gerakan berbasis set   |
 
@@ -123,18 +125,25 @@ Prefix dasar: **`/api/v1`**. Format response konsisten:
 | `POST`   | `/api/v1/users`                   | Registrasi user baru (password di-hash)     | 201    | 400 (validasi), 409 (email)|
 | `POST`   | `/api/v1/users/login`             | **Login**: cocokkan kredensial dengan hash bcrypt (scope `withPassword`) | 200 | 400 (validasi), **401** (email/password salah) |
 | `GET`    | `/api/v1/users`                   | Daftar user: `?is_premium=&sort=&order=&limit=&offset=` | 200 | —        |
-| `GET`    | `/api/v1/users/:id`               | Detail user + workout log-nya               | 200    | 404                        |
+| `GET`    | `/api/v1/users/:id`               | Detail profil sendiri (Admin dapat melihat semua) + workout log ringkas | 200 | 401, 403, 404 |
 | `PUT`    | `/api/v1/users/:id`               | Update profil / **upgrade premium**         | 200    | 400, 404                   |
 | `DELETE` | `/api/v1/users/:id`               | Soft delete (paranoid)                       | 200    | 404, 409 (masih punya log) |
-| `GET`    | `/api/v1/users/:id/workout-logs`  | **Nested**: log latihan milik satu user      | 200    | 404                        |
+| `GET`    | `/api/v1/users/:id/workout-logs`  | **Nested**: log latihan sendiri (Admin dapat melihat semua) | 200 | 401, 403, 404 |
 
-> Field profil yang bisa diubah lewat `PUT /users/:id`: `username`, `nama`, `umur`,
-> `gender` (`male`/`female`), `berat_badan`, `tinggi_badan`, `is_premium`. Semua field
-> ini juga tersedia di **halaman Frontend** (modal profil).
+> Field profil yang bisa diubah user lewat `PUT /users/:id`: `username`, `nama`,
+> `umur`, `gender` (`male`/`female`), `berat_badan`, `tinggi_badan`, dan `tujuan_fitness`.
+> Hanya Admin yang boleh mengubah `role` atau `is_premium`; paket Premium dibeli melalui
+> endpoint pembayaran, bukan dengan mengedit profil.
 >
 > Login memakai **satu pesan 401** untuk email tak dikenal maupun password salah (tidak
 > membocorkan akun mana yang terdaftar), dicocokkan case-insensitive pada email, dan
 > responsnya tidak pernah memuat `password`.
+
+Riwayat workout dapat diurutkan berdasarkan tanggal, durasi sesi, atau kalori.
+Durasi yang tidak diinput langsung diestimasi dari set × repetisi × `DETIK_PER_REP`.
+Dashboard juga menampilkan estimasi target aktivitas mingguan dewasa: 150 menit
+aktivitas moderat, dikonversi memakai asumsi 3.5 MET dan berat badan; angka ini
+adalah acuan umum, bukan target medis personal.
 
 ### Exercises (`/api/v1/exercises`)
 
@@ -171,12 +180,20 @@ alat kustom.
 
 Admin menggunakan JWT terpisah dari status Premium:
 
-- `POST /api/v1/users/login` — mengembalikan `access_token` dan `refresh_token`
-- `POST /api/v1/users/refresh` — memperbarui access token
+- `POST /api/v1/users/login` — mengembalikan `access_token`; refresh token hanya di HttpOnly cookie
+- `POST /api/v1/users/refresh` — rotasi refresh cookie dan memperbarui access token
 - `GET /api/v1/admin/dashboard`
-- `GET/PATCH /api/v1/admin/users`
+- `GET/PATCH/DELETE /api/v1/admin/users` (filter, soft-delete, restore, payment & workout history)
 - `GET/POST/PATCH/DELETE /api/v1/admin/equipments`
+- `GET/POST/PATCH/DELETE /api/v1/admin/exercises`
+- `POST /api/v1/admin/exercises/:id/media/generate` — generate gambar via Gemini Image; image output disimpan dan dicatat sebagai media
+- `GET/POST /api/v1/admin/exercises/:id/media` — lihat atau upload media
 - `GET/POST/PATCH/DELETE /api/v1/admin/pricing-plans`
+- `GET /api/v1/admin/audit-logs`
+
+Generate gambar membutuhkan `GEMINI_API_KEY` yang mendukung Gemini API dan
+`GEMINI_IMAGE_MODEL`. Hasilnya disimpan ke `public/uploads/exercises/`; tanpa
+kunci API endpoint mengembalikan 503, sedangkan kegagalan upstream menjadi 502.
 
 Semua route `/api/v1/admin/*` membutuhkan `Authorization: Bearer <access_token>`
 dan role `admin`. Token tidak boleh dibuat dari `is_premium`.
@@ -191,10 +208,13 @@ npm run migrate:phase-a
 
 | Method | Path                            | Deskripsi                                                                 | Sukses | Error                                        |
 |--------|---------------------------------|---------------------------------------------------------------------------|--------|----------------------------------------------|
-| `POST` | `/api/v1/payments/transaction`  | Buat transaksi upgrade premium → `snap_token` + `redirect_url` (order_id `PREM-<user_id>-<ts>`) | 201    | 400 (validasi), 404 (user), 409 (sudah premium), **502** (Midtrans tak terjangkau), 503 (key kosong) |
+| `GET`  | `/api/v1/payments/plans`        | Daftar paket aktif untuk ditampilkan pada halaman Upgrade Premium         | 200    | 500 |
+| `POST` | `/api/v1/payments/transaction`  | Buat transaksi/renewal Premium untuk user dari JWT → `snap_token` + `redirect_url` | 201 | 400 (validasi), 404 (user/paket), **502** (Midtrans), 503 (key kosong) |
 | `POST` | `/api/v1/payments/notification` | **Webhook** Midtrans; verifikasi `signature_key` (SHA-512) → `settlement`/`capture` menaikkan `is_premium` (idempoten) | 200    | 400 (nominal/order_id), **403** (signature salah) |
 
-> Tidak ada method lain pada kedua path ini — `GET` menghasilkan **405** dengan header `Allow: POST`.
+`GET /payments/plans` bersifat publik karena hanya mengembalikan paket aktif.
+Endpoint transaksi membutuhkan JWT dan selalu menggunakan user dari token; bila
+Premium masih aktif, masa paket baru ditambahkan setelah expiry yang sedang berjalan.
 
 ### Info
 
@@ -215,6 +235,13 @@ Berkas di folder [`postman/`](./postman):
 *Workout Tracker - Local*. Pastikan server hidup (`npm start`), lalu **Runner**
 (Ikon ▶ "Run collection") untuk menjalankan seluruh rangkaian berurutan.
 
+Collection menyimpan `access_token` dari login valid ke variable `accessToken`
+dan meneruskannya sebagai Bearer token ke request berikutnya. Untuk menguji API
+manual, kirim header `Authorization: Bearer <access_token>` dari response
+`POST /api/v1/users/login`; access token berlaku 15 menit. Browser dan Postman
+menyimpan refresh token di cookie HttpOnly dan memperbaruinya melalui
+`POST /api/v1/users/refresh`; endpoint tidak menerima refresh token di body.
+
 Yang diuji otomatis (tab **Tests**):
 
 - **Code status**: 200, 201, 400, 404, 405, 409, serta 502/504 (jalur fallback Gemini).
@@ -225,7 +252,7 @@ Yang diuji otomatis (tab **Tests**):
 - **Anti mass-assignment**: registrasi dikirim dengan body berisi `isAdmin:true` &
   `is_premium:true`; test menegaskan `isAdmin` **tidak** muncul, `is_premium`
   **dipaksa false**, dan `password` **tidak pernah** dibocorkan di response.
-- **Login (folder 01 - Users)**: `POST /users/login` diuji **200** (akun seed; response tanpa
+- **Login (folder 01 - Users)**: `POST /users/login` diuji **200** (akun Admin seed; Bearer token otomatis dipakai pada request lanjutan; response tanpa
   `password`), **401** password salah, **401** email tidak terdaftar dengan **pesan identik**
   (tidak membocorkan akun mana yang ada), **400** (email salah format + password kosong), dan
   `GET /users/login` → **405** sebagai bukti rute `/login` terdaftar sebelum `/:id`.

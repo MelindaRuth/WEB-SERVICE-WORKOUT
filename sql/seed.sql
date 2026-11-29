@@ -9,6 +9,7 @@
 --    user 1 (Sari,  Premium) -> "password123"
 --    user 2 (Andi,  Free)    -> "rahasia123"
 --    user 3 (Bima,  Free)    -> "rahasia123"
+--    user 5-8 (demo)         -> "rahasia123"
 --    admin (Administrator)   -> "password123"
 -- ============================================================================
 
@@ -27,20 +28,32 @@ SET FOREIGN_KEY_CHECKS = 1;
 
 -- ---- users -----------------------------------------------------------------
 INSERT INTO `users`
-  (`id`, `nama`, `username`, `email`, `password`, `is_premium`, `role`, `umur`, `gender`, `berat_badan`, `tinggi_badan`, `created_at`, `updated_at`, `deleted_at`)
+  (`id`, `nama`, `username`, `email`, `password`, `is_premium`, `premium_expires_at`, `tujuan_fitness`, `role`, `umur`, `gender`, `berat_badan`, `tinggi_badan`, `created_at`, `updated_at`, `deleted_at`)
 VALUES
   (1, 'Sari Wibowo', 'sari', 'sari@test.com',
       '$2b$10$RnmzCO/TlujrwKu.jis0G..8X8KytdbQEEYBE4h0TDAMiPqqnLPeK',
-      1, 'user', 24, 'female', 62.50, 165.00, NOW(), NOW(), NULL),
+      1, DATE_ADD(NOW(), INTERVAL 25 DAY), 'bulking', 'user', 24, 'female', 62.50, 165.00, NOW(), NOW(), NULL),
   (2, 'Andi Pratama', 'andi', 'andi@test.com',
       '$2b$10$5iF8/AsXPPS1c.CcrXjx2eylON3gf4Fm2/Z7RwJCQNnEt3A7rtkpy',
-      0, 'user', 27, 'male', 70.00, 172.00, NOW(), NOW(), NULL),
+      0, NULL, 'kebugaran umum', 'user', 27, 'male', 70.00, 172.00, NOW(), NOW(), NULL),
   (3, 'Bima Saputra', 'bima', 'bima@test.com',
       '$2b$10$5iF8/AsXPPS1c.CcrXjx2eylON3gf4Fm2/Z7RwJCQNnEt3A7rtkpy',
-      0, 'user', NULL, NULL, NULL, NULL, NOW(), NOW(), NULL),
+      0, NULL, 'meningkatkan kekuatan', 'user', NULL, NULL, NULL, NULL, NOW(), NOW(), NULL),
   (4, 'Administrator', 'admin', 'admin@fitai.local',
       '$2b$10$RnmzCO/TlujrwKu.jis0G..8X8KytdbQEEYBE4h0TDAMiPqqnLPeK',
-      0, 'admin', NULL, NULL, NULL, NULL, NOW(), NOW(), NULL);
+      0, NULL, NULL, 'admin', NULL, NULL, NULL, NULL, NOW(), NOW(), NULL),
+  (5, 'Dewi Anggraini', 'dewi', 'dewi@test.com',
+      '$2b$10$5iF8/AsXPPS1c.CcrXjx2eylON3gf4Fm2/Z7RwJCQNnEt3A7rtkpy',
+      0, NULL, 'fat loss', 'user', 25, 'female', 56.00, 160.00, NOW(), NOW(), NULL),
+  (6, 'Raka Putra', 'raka', 'raka@test.com',
+      '$2b$10$5iF8/AsXPPS1c.CcrXjx2eylON3gf4Fm2/Z7RwJCQNnEt3A7rtkpy',
+      1, DATE_ADD(NOW(), INTERVAL 12 DAY), 'bulking', 'user', 30, 'male', 82.00, 178.00, NOW(), NOW(), NULL),
+  (7, 'Fajar Prakoso', 'fajar', 'fajar@test.com',
+      '$2b$10$5iF8/AsXPPS1c.CcrXjx2eylON3gf4Fm2/Z7RwJCQNnEt3A7rtkpy',
+      0, DATE_SUB(NOW(), INTERVAL 20 DAY), 'menurunkan berat badan', 'user', 28, 'male', 76.00, 175.00, NOW(), NOW(), NULL),
+  (8, 'Maya Lestari', 'maya', 'maya@test.com',
+      '$2b$10$5iF8/AsXPPS1c.CcrXjx2eylON3gf4Fm2/Z7RwJCQNnEt3A7rtkpy',
+      0, NULL, 'meningkatkan stamina', 'user', 22, 'female', 50.00, 158.00, NOW(), NOW(), NULL);
 
 -- ---- equipments ------------------------------------------------------------
 INSERT INTO `equipments`
@@ -64,8 +77,24 @@ VALUES
   ('premium_monthly', 'Premium Bulanan', 'Rekomendasi AI dan custom equipment selama 30 hari', 25000.00, 'IDR', 30,
    JSON_ARRAY('AI Coach','Custom Equipment','4-5 hari workout split'), 1, 10, NOW(), NOW());
 
+-- ---- histori subscription demo -------------------------------------------
+INSERT INTO `payment_transactions`
+  (`order_id`, `user_id`, `plan_id`, `plan_name_snapshot`, `amount_snapshot`, `currency`, `status`, `paid_at`, `premium_starts_at`, `premium_expires_at`, `signature_verified`, `raw_status`, `created_at`, `updated_at`)
+VALUES
+  ('PREM-1-SEED-001', 1, 1, 'Premium Bulanan', 25000.00, 'IDR', 'settlement',
+   DATE_SUB(NOW(), INTERVAL 5 DAY), DATE_SUB(NOW(), INTERVAL 5 DAY), DATE_ADD(NOW(), INTERVAL 25 DAY), 1,
+   JSON_OBJECT('source', 'seed_demo'), DATE_SUB(NOW(), INTERVAL 5 DAY), NOW()),
+  ('PREM-6-SEED-001', 6, 1, 'Premium Bulanan', 25000.00, 'IDR', 'settlement',
+   DATE_SUB(NOW(), INTERVAL 18 DAY), DATE_SUB(NOW(), INTERVAL 18 DAY), DATE_ADD(NOW(), INTERVAL 12 DAY), 1,
+   JSON_OBJECT('source', 'seed_demo'), DATE_SUB(NOW(), INTERVAL 18 DAY), NOW()),
+  ('PREM-7-SEED-001', 7, 1, 'Premium Bulanan', 25000.00, 'IDR', 'settlement',
+   DATE_SUB(NOW(), INTERVAL 50 DAY), DATE_SUB(NOW(), INTERVAL 50 DAY), DATE_SUB(NOW(), INTERVAL 20 DAY), 1,
+   JSON_OBJECT('source', 'seed_demo'), DATE_SUB(NOW(), INTERVAL 50 DAY), NOW()),
+  ('PREM-5-SEED-002', 5, 1, 'Premium Bulanan', 25000.00, 'IDR', 'pending',
+   NULL, NULL, NULL, 0, JSON_OBJECT('source', 'seed_demo'), NOW(), NOW());
+
 -- ---- exercises -------------------------------------------------------------
---   3 gerakan gratis + 2 gerakan premium-only + variasi kategori untuk filter.
+--   Katalog demo mencakup latihan umum, mesin, cardio, serta gerakan premium-only.
 INSERT INTO `exercises`
   (`id`, `nama_latihan`, `kategori`, `equipment`, `body_part`, `kalori_per_menit`, `is_premium_only`, `created_at`, `updated_at`)
 VALUES
@@ -85,9 +114,16 @@ VALUES
   (14, 'Lat Pulldown',  'upper body', 'lat_pulldown', 'back',     7.00,  0, NOW(), NOW()),
   (15, 'Leg Curl',      'lower body', 'leg_curl_extension', 'legs', 6.50, 0, NOW(), NOW()),
   (16, 'Leg Extension', 'lower body', 'leg_curl_extension', 'legs', 6.50, 0, NOW(), NOW()),
-  (17, 'Matras Mobility', 'core',     'matras',       'full body', 4.00, 0, NOW(), NOW());
+  (17, 'Matras Mobility', 'core',     'matras',       'full body', 4.00, 0, NOW(), NOW()),
+  (18, 'Dumbbell Shoulder Press', 'upper body', 'dumbbell', 'shoulders', 7.00, 0, NOW(), NOW()),
+  (19, 'Barbell Deadlift', 'lower body', 'barbell', 'legs', 10.00, 0, NOW(), NOW()),
+  (20, 'Resistance Band Row', 'upper body', 'resistance_band', 'back', 6.50, 0, NOW(), NOW()),
+  (21, 'Kettlebell Swing', 'full body', 'kettlebell', 'full body', 11.00, 0, NOW(), NOW()),
+  (22, 'Ring Row', 'upper body', 'rings', 'back', 7.00, 1, NOW(), NOW()),
+  (23, 'Incline Push Up', 'upper body', 'bodyweight', 'chest', 6.00, 0, NOW(), NOW()),
+  (24, 'Treadmill Incline Walk', 'cardio', 'treadmill', 'cardio', 8.00, 0, NOW(), NOW());
 
--- ---- workout_logs (4 sesi milik user 1 / Premium) --------------------------
+-- ---- workout_logs (riwayat beberapa user dan status akun) -----------------
 --   Tanggal dibuat RELATIF terhadap hari berjalan (CURDATE()) supaya streak,
 --   "weekly activity" dan riwayat di frontend langsung terlihat hidup.
 INSERT INTO `workout_logs`
@@ -96,7 +132,12 @@ VALUES
   (1, 1, DATE_SUB(CURDATE(), INTERVAL 6 DAY), 22.60, 'Push Up 3x12 + Plank 2 menit', NOW(), NOW()),
   (2, 1, DATE_SUB(CURDATE(), INTERVAL 5 DAY), 24.00, 'Hari kaki: Squat 4x15', NOW(), NOW()),
   (3, 1, DATE_SUB(CURDATE(), INTERVAL 1 DAY), 120.30, '@ 8kg', NOW(), NOW()),
-  (4, 1, CURDATE(),                            41.86, 'Ringan tapi konsisten', NOW(), NOW());
+  (4, 1, CURDATE(),                            41.86, 'Ringan tapi konsisten', NOW(), NOW()),
+  (5, 2, DATE_SUB(CURDATE(), INTERVAL 3 DAY),  24.90, 'Latihan upper dan lower body', NOW(), NOW()),
+  (6, 3, DATE_SUB(CURDATE(), INTERVAL 2 DAY),  22.05, 'Fokus punggung dan lengan', NOW(), NOW()),
+  (7, 6, DATE_SUB(CURDATE(), INTERVAL 1 DAY), 191.70, 'Cardio dan leg curl', NOW(), NOW()),
+  (8, 5, DATE_SUB(CURDATE(), INTERVAL 4 DAY), 147.00, 'Jalan cepat dan squat', NOW(), NOW()),
+  (9, 6, CURDATE(),                            25.70, 'Lat pulldown dan leg extension', NOW(), NOW());
 
 -- ---- workout_details (pivot: kolom set/repetition/durasi_menit/kalori) ------
 --   Log 1: Push Up  set=3 rep=12 -> 1.80 mnt * 7.00 = 12.60
@@ -106,6 +147,7 @@ VALUES
 --          Treadmill 10 menit -> 10 * 9.00 = 90.00                              (total 120.30)
 --   Log 4: Lunges 3x12 -> 1.80 * 7.00 = 12.60 ; Sumo Squat 3x15 -> 2.25 * 8.50 = 19.13
 --          Dumbbell Row 3x10 -> 1.35 * 7.50 = 10.13                              (total 41.86)
+--   Tambahan: log 5-9 mencakup 5 user dengan latihan bodyweight, dumbbell, dan mesin.
 INSERT INTO `workout_details`
   (`id`, `workout_log_id`, `exercise_id`, `set`, `repetition`, `durasi_menit`, `kalori_terbakar`)
 VALUES
@@ -117,4 +159,14 @@ VALUES
   (6, 3, 11, 1, NULL,   10, 90.00),
   (7, 4, 13, 3, 12,   NULL, 12.60),
   (8, 4, 10, 3, 15,   NULL, 19.13),
-  (9, 4, 12, 3, 10,   NULL, 10.13);
+  (9, 4, 12, 3, 10,   NULL, 10.13),
+  (10, 5, 1, 3, 10,   NULL, 10.50),
+  (11, 5, 2, 3, 12,   NULL, 14.40),
+  (12, 6, 12, 3, 10,   NULL, 11.25),
+  (13, 6, 8, 3, 12,   NULL, 10.80),
+  (14, 7, 11, 1, NULL, 20, 180.00),
+  (15, 7, 15, 3, 12,   NULL, 11.70),
+  (16, 8, 11, 1, NULL, 15, 135.00),
+  (17, 8, 2, 2, 15,   NULL, 12.00),
+  (18, 9, 14, 4, 10,   NULL, 14.00),
+  (19, 9, 16, 3, 12,   NULL, 11.70);

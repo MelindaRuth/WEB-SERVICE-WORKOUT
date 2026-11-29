@@ -41,20 +41,20 @@ router
 
 router
   .route("/refresh")
-  .post(validate(schemas.authRefreshSchema), refreshAccessToken)
+  .post(refreshAccessToken)
   .all(methodNotAllowed("POST"));
 
 // NESTED RESOURCE: log latihan milik satu user.
 //   GET /api/v1/users/:id/workout-logs
 router
   .route("/:id/workout-logs")
-  .get(validate(schemas.userWorkoutLogsQuerySchema, "query"), listUserWorkoutLogs)
+  .get(requireAuth, validate(schemas.userWorkoutLogsQuerySchema, "query"), listUserWorkoutLogs)
   .all(methodNotAllowed("GET"));
 
 // "/:id" -> GET detail | PUT update | DELETE (soft)
 router
   .route("/:id")
-  .get(getUserById)
+  .get(requireAuth, getUserById)
   .put(requireAuth, validate(schemas.userUpdateSchema), updateUser)
   .delete(requireAuth, requireAdmin, deleteUser)
   .all(methodNotAllowed("GET", "PUT", "DELETE"));

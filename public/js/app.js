@@ -26,12 +26,12 @@ const state = {
   logs: [], // ringkasan: { id, tanggal, total_kalori, catatan }
   details: {}, // logId -> log lengkap (dengan exercises + kolom pivot)
   exercises: [],
-  exerciseFilters: { equipment: "", body_part: "", keyword: "" },
+  exerciseFilters: { equipment: "", body_part: "", kategori: "", keyword: "", sort: "nama_latihan", order: "asc" },
   exerciseQueryKey: null,
   exerciseTotal: 0,
   exerciseRequest: 0,
   exerciseLoadingMore: false,
-  history: { from: "", to: "", keyword: "", equipment: "", body_part: "", offset: 0 },
+  history: { from: "", to: "", keyword: "", equipment: "", body_part: "", sort: "tanggal", order: "desc", offset: 0 },
   draft: { selectedIds: [], previewId: null, custom: false, namaCustom: "", set: 3, rep: 12, unit: "reps", weight: "" },
   workoutTimer: {
     phase: "exercise",
@@ -41,7 +41,7 @@ const state = {
     running: false,
     endsAt: null,
   },
-  coach: { durasi: 20, jumlahHari: 4, peralatan: [], customEquipment: "", note: "", result: null, error: null },
+  coach: { durasi: 20, jumlahHari: 4, peralatan: [], customEquipment: "", goal: "", note: "", result: null, error: null },
 };
 
 const esc = (s) =>
@@ -536,6 +536,7 @@ async function masukUser(id) {
 
 async function renderHome(app) {
   const u = state.user;
+  const activePlans = u.role === "user" ? await api.listActivePricingPlans() : { data: [] };
   const today = todayISO();
   const nama = (u.username || u.nama || "athlete").toUpperCase();
 
@@ -544,6 +545,9 @@ async function renderHome(app) {
   const hariAktif = new Set(state.logs.map((l) => String(l.tanggal).slice(0, 10)));
   const thisWeek = tujuhHari.filter((d) => hariAktif.has(d)).length;
   const kaloriHariIni = logsOnDate(today).reduce((s, l) => s + num(l.total_kalori), 0);
+  const caloriesLastSevenDays = state.logs
+    .filter((log) => tujuhHari.includes(String(log.tanggal).slice(0, 10)))
+    .reduce((sum, log) => sum + num(log.total_kalori), 0);
 
   const groups = groupByDate(state.logs).slice(0, 3);
   for (const g of groups) {
@@ -553,6 +557,10 @@ async function renderHome(app) {
   const berat = num(u.berat_badan);
   const tinggi = num(u.tinggi_badan);
   const umur = num(u.umur);
+  const weeklyActivityTarget = umur >= 18 && berat > 0 ? Math.round(3.5 * berat * (150 / 60)) : 0;
+  const weeklyActivityProgress = weeklyActivityTarget
+    ? Math.min((caloriesLastSevenDays / weeklyActivityTarget) * 100, 100)
+    : 0;
 
   app.innerHTML = `
     <section class="fit-hero">
@@ -596,6 +604,16 @@ async function renderHome(app) {
       </div>
     </div>
 
+    ${u.role === "user" ? `<section class="fit-card mt-3">
+      <p class="fit-mono mb-1">ESTIMASI AKTIVITAS 7 HARI</p>
+      ${weeklyActivityTarget ? `<div class="d-flex justify-content-between align-items-baseline">
+        <strong>${Math.round(caloriesLastSevenDays)} / ${weeklyActivityTarget} kcal</strong>
+        <span class="fit-mono">${Math.round(weeklyActivityProgress)}%</span>
+      </div>
+      <div class="fit-bar mt-2"><span style="width:${weeklyActivityProgress}%"></span></div>
+      <p class="fit-mono mt-2 mb-0" style="font-size:.62rem">Acuan umum dewasa: 150 menit aktivitas moderat/minggu (asumsi 3.5 MET; kcal = MET × berat × jam). Estimasi log dan bukan target medis personal.</p>` : `<p class="fit-mono mb-0">Target estimasi umum hanya ditampilkan untuk pengguna dewasa dengan berat badan terisi. Total kcal latihan tetap tersedia di Progress.</p>`}
+    </section>` : ""}
+
     <h2 class="fit-section-title">Weekly Activity</h2>
     <div class="fit-week-grid">
       ${tujuhHari
@@ -625,8 +643,17 @@ async function renderHome(app) {
       </div>
     </div>
     <p class="fit-mono mt-2" style="font-size:.65rem">
-      ${u.gender ? `GENDER: ${esc(u.gender).toUpperCase()}` : "GENDER: BELUM DIISI"} · UMUR: ${umur || "—"} · ${u.is_premium ? "PREMIUM ✦" : "FREE"}
+      ${u.gender ? `GENDER: ${esc(u.gender).toUpperCase()}` : "GENDER: BELUM DIISI"} · UMUR: ${umur || "—"} · ${u.is_premium ? `PREMIUM ✦${u.premium_expires_at ? ` · BERAKHIR ${esc(String(u.premium_expires_at).slice(0, 10))}` : ""}` : "FREE"}
     </p>
+
+    ${u.role === "user" ? `<section class="fit-card mt-3">
+      <p class="fit-mono mb-1">${u.is_premium ? "PERPANJANG PREMIUM" : "UPGRADE KE PREMIUM"}</p>
+      <p class="mb-2">${u.is_premium ? "Perpanjangan akan ditambahkan setelah masa aktif yang sedang berjalan." : "Buka rekomendasi AI dan pemetaan equipment custom."}</p>
+      ${activePlans.data.length ? `<div class="d-flex flex-wrap gap-2">
+        <select id="premiumPlanSelect" class="form-select fit-input flex-fill">${activePlans.data.map((plan) => `<option value="${plan.id}">${esc(plan.name)} · Rp${num(plan.price)} · ${num(plan.duration_days)} hari</option>`).join("")}</select>
+        <button class="btn fit-btn-primary" id="btnSubscribe">${u.is_premium ? "PERPANJANG" : "PILIH PAKET"}</button>
+      </div>` : `<p class="fit-mono mb-0">Belum ada paket aktif.</p>`}
+    </section>` : ""}
 
     <h2 class="fit-section-title">Recent Sessions</h2>
     <div id="homeRecent">
@@ -660,7 +687,26 @@ async function renderHome(app) {
     </div>`;
 
   $$(".fit-theme-opt").forEach((b) => b.addEventListener("click", () => applyTheme(b.dataset.theme)));
+  $("#btnSubscribe")?.addEventListener("click", startPremiumCheckout);
   applyTheme(currentTheme());
+}
+
+async function startPremiumCheckout() {
+  const button = $("#btnSubscribe");
+  if (!button) return;
+  button.disabled = true;
+  const originalLabel = button.textContent;
+  button.textContent = "MEMBUAT TRANSAKSI…";
+  try {
+    const planId = Number($("#premiumPlanSelect").value);
+    const result = await api.createPaymentTransaction(planId);
+    if (!result.data?.redirect_url) throw new Error("URL pembayaran tidak diterima dari Midtrans");
+    window.location.assign(result.data.redirect_url);
+  } catch (err) {
+    toast(err.message, "danger");
+    button.disabled = false;
+    button.textContent = originalLabel;
+  }
 }
 
 /* ==================================================================== */
@@ -902,7 +948,7 @@ function resetTimerWorkout() {
 }
 
 const kunciQueryLatihan = () =>
-  JSON.stringify([state.exerciseFilters.keyword, state.exerciseFilters.equipment, state.exerciseFilters.body_part]);
+  JSON.stringify([state.exerciseFilters.keyword, state.exerciseFilters.equipment, state.exerciseFilters.body_part, state.exerciseFilters.kategori, state.exerciseFilters.sort, state.exerciseFilters.order]);
 
 async function renderLog(app) {
   const d = state.draft;
@@ -994,6 +1040,26 @@ async function renderLog(app) {
             ${BODY_PART_FILTER_OPTIONS.map(
               ([value, label]) => `<option value="${esc(value)}" ${state.exerciseFilters.body_part === value ? "selected" : ""}>${esc(label)}</option>`
             ).join("")}
+          </select>
+        </div>
+        <div class="col-6">
+          <label class="fit-mono form-label" for="filterCategory">KATEGORI</label>
+          <select class="form-select fit-input" id="filterCategory">
+            <option value="">Semua kategori</option>
+            ${["upper body", "lower body", "core", "cardio", "full body"].map((value) => `<option value="${value}" ${state.exerciseFilters.kategori === value ? "selected" : ""}>${esc(value)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="col-6">
+          <label class="fit-mono form-label" for="exerciseSort">URUTKAN</label>
+          <select class="form-select fit-input" id="exerciseSort">
+            ${[["nama_latihan", "Nama"], ["kategori", "Tipe/kategori"], ["kalori_per_menit", "Estimasi kalori/menit"]].map(([value, label]) => `<option value="${value}" ${state.exerciseFilters.sort === value ? "selected" : ""}>${label}</option>`).join("")}
+          </select>
+        </div>
+        <div class="col-12">
+          <label class="fit-mono form-label" for="exerciseOrder">ARAH PENGURUTAN</label>
+          <select class="form-select fit-input" id="exerciseOrder">
+            <option value="asc" ${state.exerciseFilters.order === "asc" ? "selected" : ""}>Naik (A–Z / kecil–besar)</option>
+            <option value="desc" ${state.exerciseFilters.order === "desc" ? "selected" : ""}>Turun (Z–A / besar–kecil)</option>
           </select>
         </div>
       </div>
@@ -1107,6 +1173,18 @@ async function renderLog(app) {
   });
   $("#filterBodyPart").addEventListener("change", (e) => {
     state.exerciseFilters.body_part = e.target.value;
+    renderLog(app);
+  });
+  $("#filterCategory").addEventListener("change", (e) => {
+    state.exerciseFilters.kategori = e.target.value;
+    renderLog(app);
+  });
+  $("#exerciseSort").addEventListener("change", (e) => {
+    state.exerciseFilters.sort = e.target.value;
+    renderLog(app);
+  });
+  $("#exerciseOrder").addEventListener("change", (e) => {
+    state.exerciseFilters.order = e.target.value;
     renderLog(app);
   });
   let pencarianTimer;
@@ -1354,8 +1432,13 @@ async function renderCoach(app) {
       }
 
       <div class="fit-mono form-label">TELL AI MORE (OPTIONAL)</div>
+      <label class="fit-mono form-label" for="coachGoal">TUJUAN FITNESS</label>
+      <input class="form-control fit-input mb-3" id="coachGoal" maxlength="120"
+        value="${esc(c.goal || state.user.tujuan_fitness || "")}"
+        placeholder="Contoh: bulking, fat loss, kekuatan, kebugaran umum" />
       <textarea class="form-control fit-input" id="coachNote" maxlength="500"
         placeholder="e.g. I want to focus on glutes and legs today, intermediate level…">${esc(c.note)}</textarea>
+      <p class="fit-mono mt-2 mb-0" style="font-size:.62rem;opacity:.7">AI Coach menggunakan tujuan dan data profil (umur, tinggi, berat, gender) untuk personalisasi rekomendasi.</p>
 
       <button class="btn fit-btn-primary mt-3" id="btnGenerate">✦ GENERATE WORKOUT PLAN</button>
     </div>
@@ -1388,6 +1471,7 @@ async function renderCoach(app) {
   if ($("#coachCustomEquipment")) {
     $("#coachCustomEquipment").addEventListener("input", (e) => (c.customEquipment = e.target.value));
   }
+  $("#coachGoal").addEventListener("input", (e) => (c.goal = e.target.value));
   $("#coachNote").addEventListener("input", (e) => (c.note = e.target.value));
   $("#btnGenerate").addEventListener("click", () => generatePlan(app));
 
@@ -1404,6 +1488,7 @@ function payloadCoach() {
   return {
     user_id: state.user.id,
     kondisi,
+    tujuan_fitness: c.goal.trim() || state.user.tujuan_fitness || undefined,
     durasi_menit: c.durasi,
     jumlah_hari: c.jumlahHari,
     peralatan: equipment.slice(0, 120) || undefined,
@@ -1521,7 +1606,10 @@ const ADMIN_TABS = [
   ["equipments", "EQUIPMENT"],
   ["exercises", "EXERCISES"],
   ["pricing", "PRICING"],
+  ["audit", "AUDIT LOG"],
 ];
+const adminUserFilters = { keyword: "", role: "", premium: "", includeDeleted: false, offset: 0 };
+const adminExerciseFilters = { keyword: "", category: "", sort: "nama_latihan", order: "asc" };
 
 async function renderAdmin(app) {
   if (state.user?.role !== "admin") {
@@ -1552,9 +1640,84 @@ async function renderAdmin(app) {
     if (active === "equipments") await renderAdminEquipments(panel);
     if (active === "exercises") await renderAdminExercises(panel);
     if (active === "pricing") await renderAdminPricing(panel);
+    if (active === "audit") await renderAdminAudit(panel);
   } catch (err) {
     panel.innerHTML = `<div class="fit-card"><p class="text-danger mb-0">${esc(err.message)}</p></div>`;
   }
+}
+
+function openAdminForm({ title, submitLabel = "SIMPAN", fields, onSubmit }) {
+  const modalElement = $("#modalAdminForm");
+  const form = $("#formAdmin");
+  $("#modalAdminFormLabel").textContent = title;
+  $("#adminFormSubmit").textContent = submitLabel;
+  $("#adminFormSubmit").hidden = false;
+  $("#adminFormBody").innerHTML = fields.map((field) => {
+    const id = `adminField-${field.name}`;
+    const common = `class="${field.type === "textarea" ? "form-control" : field.type === "select" ? "form-select" : "form-control"} fit-input" id="${id}" name="${field.name}" ${field.required ? "required" : ""}`;
+    let control;
+    if (field.type === "textarea") {
+      control = `<textarea ${common} rows="${field.rows || 3}" maxlength="${field.maxlength || 1000}">${esc(field.value ?? "")}</textarea>`;
+    } else if (field.type === "select") {
+      control = `<select ${common}>${field.options.map(([value, label]) => `<option value="${esc(value)}" ${String(field.value) === String(value) ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>`;
+    } else if (field.type === "checkbox") {
+      control = `<div class="form-check form-switch"><input class="form-check-input" id="${id}" name="${field.name}" type="checkbox" ${field.value ? "checked" : ""}><label class="form-check-label" for="${id}">${esc(field.label)}</label></div>`;
+      return `<div class="mb-3">${control}</div>`;
+    } else if (field.type === "file") {
+      control = `<input ${common} type="file" accept="${esc(field.accept || "*/*")}" ${field.multiple ? "multiple" : ""} />`;
+    } else {
+      const inputType = field.type === "number" ? "number" : "text";
+      control = `<input ${common} type="${inputType}" value="${esc(field.value ?? "")}" ${field.min !== undefined ? `min="${field.min}"` : ""} ${field.max !== undefined ? `max="${field.max}"` : ""} ${field.step ? `step="${field.step}"` : ""} ${field.maxlength ? `maxlength="${field.maxlength}"` : ""} />`;
+    }
+    return `<div class="mb-3">${field.type === "checkbox" ? "" : `<label class="fit-mono form-label" for="${id}">${esc(field.label)}</label>`}${control}${field.help ? `<div class="form-text">${esc(field.help)}</div>` : ""}</div>`;
+  }).join("");
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (!form.reportValidity()) return;
+    const submit = $("#adminFormSubmit");
+    submit.disabled = true;
+    const data = {};
+    for (const field of fields) {
+      const input = form.elements[field.name];
+      if (field.type === "checkbox") data[field.name] = input.checked;
+      else if (field.type === "file") data[field.name] = field.multiple ? [...input.files] : input.files[0] || null;
+      else if (field.type === "number") data[field.name] = input.value === "" ? null : Number(input.value);
+      else if (field.type === "csv") data[field.name] = input.value.split(",").map((value) => value.trim()).filter(Boolean);
+      else data[field.name] = input.value.trim();
+    }
+    try {
+      await onSubmit(data);
+      bootstrap.Modal.getOrCreateInstance(modalElement).hide();
+    } catch (err) {
+      toast(err.message, "danger");
+    } finally {
+      submit.disabled = false;
+    }
+  };
+  bootstrap.Modal.getOrCreateInstance(modalElement).show();
+}
+
+function confirmAdminAction(message) {
+  return new Promise((resolve) => {
+    const modalElement = $("#modalAdminConfirm");
+    let confirmed = false;
+    $("#adminConfirmText").textContent = message;
+    modalElement.addEventListener("hidden.bs.modal", () => resolve(confirmed), { once: true });
+    $("#adminConfirmSubmit").onclick = () => {
+      confirmed = true;
+      bootstrap.Modal.getOrCreateInstance(modalElement).hide();
+    };
+    bootstrap.Modal.getOrCreateInstance(modalElement).show();
+  });
+}
+
+function showAdminDetails(title, content) {
+  const modalElement = $("#modalAdminForm");
+  $("#modalAdminFormLabel").textContent = title;
+  $("#adminFormSubmit").hidden = true;
+  $("#adminFormBody").innerHTML = content;
+  $("#formAdmin").onsubmit = (event) => event.preventDefault();
+  bootstrap.Modal.getOrCreateInstance(modalElement).show();
 }
 
 async function renderAdminDashboard(panel) {
@@ -1578,26 +1741,118 @@ async function renderAdminDashboard(panel) {
     </div>`;
 }
 
+async function renderAdminAudit(panel) {
+  const res = await api.adminListAuditLogs({ limit: 50 });
+  panel.innerHTML = `
+    <h2 class="fit-section-title">AUDIT LOG</h2>
+    <div class="fit-card fit-admin-table-wrap">
+      ${res.data.length ? res.data.map((entry) => `<div class="fit-admin-row">
+        <div><b>${esc(entry.action.toUpperCase())} · ${esc(entry.entity_type)}</b><div class="fit-mono">Admin #${entry.admin_id} · Entity #${entry.entity_id ?? "—"} · ${esc(entry.ip_address || "IP tidak tersedia")}</div></div>
+        <span class="fit-mono">${esc(String(entry.created_at || "").replace("T", " ").slice(0, 19))}</span>
+      </div>`).join("") : `<p class="fit-mono mb-0">Belum ada aktivitas Admin.</p>`}
+    </div>
+    <p class="fit-mono mt-2">${res.total} aktivitas tercatat</p>`;
+}
+
 async function renderAdminUsers(panel) {
-  const res = await api.adminListUsers({ limit: 100 });
+  const query = {
+    limit: 20,
+    offset: adminUserFilters.offset,
+    keyword: adminUserFilters.keyword,
+    role: adminUserFilters.role,
+    is_premium: adminUserFilters.premium,
+    include_deleted: adminUserFilters.includeDeleted ? "true" : undefined,
+  };
+  const res = await api.adminListUsers(query);
   panel.innerHTML = `
     <div class="d-flex justify-content-between align-items-center mb-3">
       <h2 class="fit-section-title mb-0">PENGELOLAAN USER</h2>
       <span class="fit-mono">${res.total} user</span>
     </div>
+    <form class="fit-card mb-3" id="adminUserFilters">
+      <div class="row g-2">
+        <div class="col-md-5"><label class="fit-mono form-label" for="adminUserKeyword">CARI USER</label><input id="adminUserKeyword" class="form-control fit-input" value="${esc(adminUserFilters.keyword)}" placeholder="Nama, username, email"></div>
+        <div class="col-6 col-md-3"><label class="fit-mono form-label" for="adminUserRole">ROLE</label><select id="adminUserRole" class="form-select fit-input"><option value="">Semua</option><option value="user" ${adminUserFilters.role === "user" ? "selected" : ""}>User</option><option value="admin" ${adminUserFilters.role === "admin" ? "selected" : ""}>Admin</option></select></div>
+        <div class="col-6 col-md-2"><label class="fit-mono form-label" for="adminUserPremium">PAKET</label><select id="adminUserPremium" class="form-select fit-input"><option value="">Semua</option><option value="false" ${adminUserFilters.premium === "false" ? "selected" : ""}>Free</option><option value="true" ${adminUserFilters.premium === "true" ? "selected" : ""}>Premium</option></select></div>
+        <div class="col-md-2 d-flex align-items-end"><button class="btn fit-btn-primary w-100" type="submit">FILTER</button></div>
+      </div>
+      <label class="form-check mt-3"><input class="form-check-input" id="adminIncludeDeleted" type="checkbox" ${adminUserFilters.includeDeleted ? "checked" : ""}><span class="form-check-label">Tampilkan user yang dihapus</span></label>
+    </form>
     <div class="fit-card fit-admin-table-wrap">
       ${res.data.map((u) => `
         <div class="fit-admin-row" data-user-row="${u.id}">
-          <div><b>${esc(u.nama)}</b><div class="fit-mono">${esc(u.email)} · ${u.role} · ${u.is_premium ? "PREMIUM" : "FREE"}</div></div>
-          <div class="d-flex gap-2">
-            <button class="btn fit-chip" data-user-premium="${u.id}" data-value="${u.is_premium ? "false" : "true"}">${u.is_premium ? "SET FREE" : "SET PREMIUM"}</button>
+          <div><b>${esc(u.nama)}</b><div class="fit-mono">${esc(u.email)} · ${u.role} · ${u.is_premium ? "PREMIUM" : "FREE"}${u.deletedAt || u.deleted_at ? " · DIHAPUS" : ""}</div></div>
+          <div class="d-flex flex-wrap gap-2">
+            <button class="btn fit-chip" data-user-details="${u.id}">DETAIL</button>
+            ${!(u.deletedAt || u.deleted_at) ? `<button class="btn fit-chip" data-user-premium="${u.id}" data-value="${u.is_premium ? "false" : "true"}">${u.is_premium ? "SET FREE" : "SET PREMIUM"}</button>
             ${u.role === "admin" ? `<button class="btn fit-chip" data-user-role="${u.id}" data-value="user">SET USER</button>` : `<button class="btn fit-chip" data-user-role="${u.id}" data-value="admin">SET ADMIN</button>`}
+            <button class="btn fit-chip" data-user-delete="${u.id}">HAPUS</button>` : `<button class="btn fit-chip" data-user-restore="${u.id}">PULIHKAN</button>`}
           </div>
         </div>`).join("")}
     </div>`;
 
+  $("#adminUserFilters").addEventListener("submit", (event) => {
+    event.preventDefault();
+    adminUserFilters.keyword = $("#adminUserKeyword").value.trim();
+    adminUserFilters.role = $("#adminUserRole").value;
+    adminUserFilters.premium = $("#adminUserPremium").value;
+    adminUserFilters.includeDeleted = $("#adminIncludeDeleted").checked;
+    adminUserFilters.offset = 0;
+    renderRoute();
+  });
+  $("#adminIncludeDeleted").addEventListener("change", () => $("#adminUserFilters").requestSubmit());
   $$("[data-user-premium]", panel).forEach((b) => b.addEventListener("click", () => updateAdminUser(b.dataset.userPremium, { is_premium: b.dataset.value === "true" })));
   $$("[data-user-role]", panel).forEach((b) => b.addEventListener("click", () => updateAdminUser(b.dataset.userRole, { role: b.dataset.value })));
+  $$("[data-user-details]", panel).forEach((b) => b.addEventListener("click", () => openAdminUserDetails(Number(b.dataset.userDetails))));
+  $$("[data-user-delete]", panel).forEach((b) => b.addEventListener("click", () => deleteAdminUser(Number(b.dataset.userDelete))));
+  $$("[data-user-restore]", panel).forEach((b) => b.addEventListener("click", () => restoreAdminUser(Number(b.dataset.userRestore))));
+  panel.insertAdjacentHTML("beforeend", `<div class="d-flex justify-content-between align-items-center mt-3">
+    <button class="btn fit-chip" id="adminUsersPrevious" ${adminUserFilters.offset === 0 ? "disabled" : ""}>← SEBELUMNYA</button>
+    <span class="fit-mono">${res.total ? adminUserFilters.offset + 1 : 0}–${Math.min(adminUserFilters.offset + res.data.length, res.total)} / ${res.total}</span>
+    <button class="btn fit-chip" id="adminUsersNext" ${adminUserFilters.offset + 20 >= res.total ? "disabled" : ""}>SELANJUTNYA →</button>
+  </div>`);
+  $("#adminUsersPrevious").addEventListener("click", () => { adminUserFilters.offset = Math.max(0, adminUserFilters.offset - 20); renderRoute(); });
+  $("#adminUsersNext").addEventListener("click", () => { adminUserFilters.offset += 20; renderRoute(); });
+}
+
+async function openAdminUserDetails(id) {
+  try {
+    const [payments, logs] = await Promise.all([
+      api.adminListUserPayments(id),
+      api.adminListUserWorkoutLogs(id),
+    ]);
+    const paymentRows = payments.data.length
+      ? payments.data.map((item) => `<div class="fit-admin-row"><span>${esc(item.plan_name_snapshot)} · ${esc(item.status)}</span><span class="fit-mono">Rp${num(item.amount_snapshot)} · ${item.premium_starts_at ? esc(String(item.premium_starts_at).slice(0, 10)) : "belum aktif"} → ${item.premium_expires_at ? esc(String(item.premium_expires_at).slice(0, 10)) : "—"}</span></div>`).join("")
+      : `<p class="fit-mono">Belum ada transaksi.</p>`;
+    const logRows = logs.data.length
+      ? logs.data.map((item) => `<div class="fit-admin-row"><div><b>${esc(String(item.tanggal).slice(0, 10))}</b><div class="fit-mono">${(item.exercises || []).map((exercise) => esc(exercise.nama_latihan)).join(", ") || "Tanpa rincian exercise"}</div></div><span class="fit-mono">${num(item.total_kalori)} kcal</span></div>`).join("")
+      : `<p class="fit-mono">Belum ada workout log.</p>`;
+    showAdminDetails(`DETAIL USER #${id}`, `<h6 class="fit-mono">PEMBAYARAN</h6>${paymentRows}<h6 class="fit-mono mt-4">WORKOUT</h6>${logRows}`);
+  } catch (err) {
+    toast(err.message, "danger");
+  }
+}
+
+async function deleteAdminUser(id) {
+  if (!await confirmAdminAction("User akan di-soft-delete. Data aktivitasnya tetap tersimpan. Lanjutkan?")) return;
+  try {
+    await api.adminDeleteUser(id);
+    toast("User berhasil dihapus ✅");
+    await renderRoute();
+  } catch (err) {
+    toast(err.message, "danger");
+  }
+}
+
+async function restoreAdminUser(id) {
+  if (!await confirmAdminAction("Pulihkan user ini?")) return;
+  try {
+    await api.adminRestoreUser(id);
+    toast("User berhasil dipulihkan ✅");
+    await renderRoute();
+  } catch (err) {
+    toast(err.message, "danger");
+  }
 }
 
 async function updateAdminUser(id, body) {
@@ -1626,24 +1881,30 @@ async function renderAdminEquipments(panel) {
   $$("[data-delete-equipment]", panel).forEach((b) => b.addEventListener("click", () => deleteEquipmentConfirm(Number(b.dataset.deleteEquipment))));
 }
 
-async function openEquipmentModal(existing = null) {
-  const result = prompt(existing ? "Masukkan data dalam format: nama|slug|category|icon|aliases(pisahkan koma)" : "Masukkan data: nama|slug|category|icon|aliases(pisahkan koma)");
-  if (!result) return;
-  const [name, slug, category = "other", icon = "🏋️", aliases = ""] = result.split("|").map((v) => v.trim());
-  if (!name) return;
-  const body = { name, slug: slug || name, category, icon, aliases: aliases ? aliases.split(",").map((v) => v.trim()).filter(Boolean) : [] };
-  try {
-    if (existing) await api.adminUpdateEquipment(existing.id, body);
-    else await api.adminCreateEquipment(body);
-    toast("Equipment berhasil disimpan ✅");
-    await renderRoute();
-  } catch (err) {
-    toast(err.message, "danger");
-  }
+function openEquipmentModal(existing = null) {
+  openAdminForm({
+    title: existing ? "EDIT EQUIPMENT" : "TAMBAH EQUIPMENT",
+    fields: [
+      { name: "name", label: "NAMA", value: existing?.name, required: true, maxlength: 100 },
+      { name: "slug", label: "SLUG", value: existing?.slug, required: true, maxlength: 60 },
+      { name: "category", label: "KATEGORI", value: existing?.category || "other", required: true, maxlength: 40 },
+      { name: "description", label: "DESKRIPSI", type: "textarea", value: existing?.description, maxlength: 500 },
+      { name: "icon", label: "ICON", value: existing?.icon || "🏋️", maxlength: 20 },
+      { name: "aliases", label: "ALIAS (pisahkan dengan koma)", type: "csv", value: (existing?.aliases || []).join(", ") },
+      { name: "is_active", label: "AKTIF", type: "checkbox", value: existing?.is_active ?? true },
+      { name: "sort_order", label: "URUTAN", type: "number", value: existing?.sort_order ?? 0, min: 0 },
+    ],
+    onSubmit: async (body) => {
+      if (existing) await api.adminUpdateEquipment(existing.id, body);
+      else await api.adminCreateEquipment(body);
+      toast("Equipment berhasil disimpan ✅");
+      await renderRoute();
+    },
+  });
 }
 
 async function deleteEquipmentConfirm(id) {
-  if (!window.confirm("Hapus/nonaktifkan equipment ini?")) return;
+  if (!await confirmAdminAction("Hapus/nonaktifkan equipment ini?")) return;
   try {
     await api.adminDeleteEquipment(id);
     toast("Equipment diperbarui ✅");
@@ -1654,73 +1915,104 @@ async function deleteEquipmentConfirm(id) {
 }
 
 async function renderAdminExercises(panel) {
-  const res = await api.adminListExercises({ limit: 100 });
+  const res = await api.adminListExercises({
+    limit: 100,
+    category: adminExerciseFilters.category,
+    keyword: adminExerciseFilters.keyword,
+    sort: adminExerciseFilters.sort,
+    order: adminExerciseFilters.order,
+  });
   panel.innerHTML = `
     <div class="d-flex justify-content-between align-items-center mb-3"><h2 class="fit-section-title mb-0">EXERCISES</h2><button class="btn fit-btn-primary" id="adminAddExercise">+ TAMBAH</button></div>
+    <form class="fit-card mb-3" id="adminExerciseFilters">
+      <div class="row g-2">
+        <div class="col-md-4"><label class="fit-mono form-label" for="adminExerciseKeyword">CARI</label><input id="adminExerciseKeyword" class="form-control fit-input" value="${esc(adminExerciseFilters.keyword)}" placeholder="Nama exercise"></div>
+        <div class="col-6 col-md-3"><label class="fit-mono form-label" for="adminExerciseCategory">KATEGORI</label><select id="adminExerciseCategory" class="form-select fit-input"><option value="">Semua</option>${["upper body", "lower body", "core", "cardio", "full body"].map((category) => `<option value="${category}" ${adminExerciseFilters.category === category ? "selected" : ""}>${esc(category)}</option>`).join("")}</select></div>
+        <div class="col-6 col-md-3"><label class="fit-mono form-label" for="adminExerciseSort">URUTKAN</label><select id="adminExerciseSort" class="form-select fit-input">${[["nama_latihan", "Nama"], ["kategori", "Tipe/kategori"], ["kalori_per_menit", "Estimasi kalori/menit"]].map(([value, label]) => `<option value="${value}" ${adminExerciseFilters.sort === value ? "selected" : ""}>${label}</option>`).join("")}</select></div>
+        <div class="col-6 col-md-1"><label class="fit-mono form-label" for="adminExerciseOrder">ARAH</label><select id="adminExerciseOrder" class="form-select fit-input"><option value="asc" ${adminExerciseFilters.order === "asc" ? "selected" : ""}>A–Z</option><option value="desc" ${adminExerciseFilters.order === "desc" ? "selected" : ""}>Z–A</option></select></div>
+        <div class="col-6 col-md-1 d-flex align-items-end"><button class="btn fit-btn-primary w-100" type="submit">OK</button></div>
+      </div>
+    </form>
     <div class="fit-card fit-admin-table-wrap">
       ${res.data.map((e) => `<div class="fit-admin-row">
         <div><b>${esc(e.nama_latihan)}</b><div class="fit-mono">${esc(e.kategori)} · ${esc(e.equipment)} · ${esc(e.body_part)} · ${num(e.kalori_per_menit)} kcal/m</div></div>
         <div class="d-flex gap-2">
           <button class="btn fit-chip" data-media-exercise="${e.id}">MEDIA</button>
+          <button class="btn fit-chip" data-generate-image="${e.id}">BUAT GAMBAR</button>
+          <button class="btn fit-chip" data-edit-exercise="${e.id}">EDIT</button>
           <button class="btn fit-chip" data-delete-exercise="${e.id}">HAPUS</button>
         </div>
       </div>`).join("")}
     </div>`;
+  $("#adminExerciseFilters").addEventListener("submit", (event) => {
+    event.preventDefault();
+    adminExerciseFilters.keyword = $("#adminExerciseKeyword").value.trim();
+    adminExerciseFilters.category = $("#adminExerciseCategory").value;
+    adminExerciseFilters.sort = $("#adminExerciseSort").value;
+    adminExerciseFilters.order = $("#adminExerciseOrder").value;
+    renderRoute();
+  });
   $("#adminAddExercise").addEventListener("click", openExerciseModal);
   $$("[data-media-exercise]", panel).forEach((b) => b.addEventListener("click", () => openExerciseMediaModal(Number(b.dataset.mediaExercise))));
+  $$("[data-generate-image]", panel).forEach((b) => b.addEventListener("click", () => openExerciseImageGenerationModal(Number(b.dataset.generateImage))));
+  $$("[data-edit-exercise]", panel).forEach((b) => b.addEventListener("click", () => openExerciseModal(res.data.find((item) => item.id === Number(b.dataset.editExercise)))));
   $$("[data-delete-exercise]", panel).forEach((b) => b.addEventListener("click", () => deleteExerciseConfirm(Number(b.dataset.deleteExercise))));
 }
 
 async function openExerciseMediaModal(exerciseId) {
-  const input = document.createElement("input");
-  input.type = "file";
-  input.accept = "image/*,.gif,video/mp4,video/webm";
-  input.style.display = "none";
-  document.body.appendChild(input);
-  input.addEventListener("change", async () => {
-    const file = input.files?.[0];
-    if (!file) return;
-    const prompt = window.prompt("Prompt/text-to-image (opsional):", "");
-    const primary = window.confirm("Jadikan sebagai media utama exercise?");
-    try {
-      await api.adminUploadExerciseMedia(exerciseId, file, {
-        source: prompt ? "text_to_image" : "upload",
-        prompt,
-        is_primary: primary,
-      });
+  openAdminForm({
+    title: "UPLOAD MEDIA EXERCISE",
+    fields: [
+      { name: "file", label: "FILE GAMBAR/GIF/VIDEO", type: "file", accept: "image/*,.gif,video/mp4,video/webm", required: true },
+      { name: "is_primary", label: "JADIKAN MEDIA UTAMA", type: "checkbox" },
+      { name: "credit", label: "KREDIT/SUMBER (opsional)", maxlength: 255 },
+    ],
+    onSubmit: async ({ file, is_primary, credit }) => {
+      if (!file) throw new Error("Pilih file media terlebih dahulu");
+      await api.adminUploadExerciseMedia(exerciseId, file, { source: "upload", is_primary, credit });
       toast("Media exercise berhasil diunggah ✅");
       await renderRoute();
-    } catch (err) {
-      toast(err.message, "danger");
-    } finally {
-      input.remove();
-    }
-  }, { once: true });
-  input.click();
+    },
+  });
 }
 
-async function openExerciseModal() {
-  const input = prompt("Format: nama_latihan|kategori|equipment|body_part|kalori|premium(false/true)");
-  if (!input) return;
-  const [nama_latihan, kategori, equipment, body_part, calories, premium] = input.split("|").map((v) => v.trim());
-  try {
-    await api.adminCreateExercise({
-      nama_latihan,
-      kategori,
-      equipment: equipment || "bodyweight",
-      body_part: body_part || "full body",
-      kalori_per_menit: Number(calories || 5),
-      is_premium_only: premium === "true",
-    });
-    toast("Exercise berhasil ditambahkan ✅");
-    await renderRoute();
-  } catch (err) {
-    toast(err.message, "danger");
-  }
+function openExerciseModal(existing = null) {
+  openAdminForm({
+    title: existing ? "EDIT EXERCISE" : "TAMBAH EXERCISE",
+    fields: [
+      { name: "nama_latihan", label: "NAMA LATIHAN", value: existing?.nama_latihan, required: true, maxlength: 100 },
+      { name: "kategori", label: "KATEGORI", type: "select", value: existing?.kategori || "full body", required: true, options: [["upper body", "Upper body"], ["lower body", "Lower body"], ["core", "Core"], ["cardio", "Cardio"], ["full body", "Full body"]] },
+      { name: "equipment", label: "EQUIPMENT (slug)", value: existing?.equipment || "bodyweight", required: true, maxlength: 60 },
+      { name: "body_part", label: "BAGIAN TUBUH", value: existing?.body_part || "full body", required: true, maxlength: 40 },
+      { name: "kalori_per_menit", label: "KALORI PER MENIT (estimasi)", type: "number", value: existing?.kalori_per_menit ?? 5, min: 0.1, max: 50, step: 0.1, required: true },
+      { name: "is_premium_only", label: "KHUSUS PREMIUM", type: "checkbox", value: existing?.is_premium_only || false },
+    ],
+    onSubmit: async (body) => {
+      if (existing) await api.adminUpdateExercise(existing.id, body);
+      else await api.adminCreateExercise(body);
+      toast(existing ? "Exercise berhasil diperbarui ✅" : "Exercise berhasil ditambahkan ✅");
+      await renderRoute();
+    },
+  });
+}
+
+function openExerciseImageGenerationModal(exerciseId) {
+  openAdminForm({
+    title: "GENERATE GAMBAR EXERCISE",
+    fields: [
+      { name: "prompt", label: "PROMPT GAMBAR", type: "textarea", required: true, maxlength: 1000, rows: 4, help: "Tulis instruksi visual yang spesifik. Gambar dibuat melalui Gemini Image." },
+      { name: "is_primary", label: "JADIKAN MEDIA UTAMA", type: "checkbox", value: true },
+    ],
+    onSubmit: async ({ prompt, is_primary }) => {
+      await api.adminGenerateExerciseImage(exerciseId, { prompt, is_primary });
+      toast("Gambar exercise berhasil dibuat ✅");
+      await renderRoute();
+    },
+  });
 }
 
 async function deleteExerciseConfirm(id) {
-  if (!window.confirm("Hapus exercise ini?")) return;
+  if (!await confirmAdminAction("Hapus exercise ini?")) return;
   try {
     await api.adminDeleteExercise(id);
     toast("Exercise berhasil dihapus ✅");
@@ -1737,36 +2029,39 @@ async function renderAdminPricing(panel) {
     <div class="fit-card fit-admin-table-wrap">
       ${res.data.map((p) => `<div class="fit-admin-row">
         <div><b>${esc(p.name)}</b><div class="fit-mono">${esc(p.code)} · Rp${num(p.price)} · ${p.duration_days} hari · ${p.is_active ? "AKTIF" : "NONAKTIF"}</div></div>
-        <button class="btn fit-chip" data-delete-pricing="${p.id}">HAPUS</button>
+        <div class="d-flex gap-2"><button class="btn fit-chip" data-edit-pricing="${p.id}">EDIT</button><button class="btn fit-chip" data-delete-pricing="${p.id}">HAPUS</button></div>
       </div>`).join("")}
     </div>`;
   $("#adminAddPricing").addEventListener("click", openPricingModal);
+  $$("[data-edit-pricing]", panel).forEach((b) => b.addEventListener("click", () => openPricingModal(res.data.find((item) => item.id === Number(b.dataset.editPricing)))));
   $$("[data-delete-pricing]", panel).forEach((b) => b.addEventListener("click", () => deletePricingConfirm(Number(b.dataset.deletePricing))));
 }
 
-async function openPricingModal() {
-  const input = prompt("Format: code|nama|harga|duration_days");
-  if (!input) return;
-  const [code, name, price, duration] = input.split("|").map((v) => v.trim());
-  try {
-    await api.adminCreatePricing({
-      code,
-      name,
-      price: Number(price),
-      duration_days: Number(duration),
-      currency: "IDR",
-      features: ["AI Coach", "Custom Equipment"],
-      is_active: true,
-    });
-    toast("Paket berhasil ditambahkan ✅");
-    await renderRoute();
-  } catch (err) {
-    toast(err.message, "danger");
-  }
+function openPricingModal(existing = null) {
+  openAdminForm({
+    title: existing ? "EDIT PRICING" : "TAMBAH PRICING",
+    fields: [
+      { name: "code", label: "KODE PAKET", value: existing?.code, required: true, maxlength: 40 },
+      { name: "name", label: "NAMA PAKET", value: existing?.name, required: true, maxlength: 100 },
+      { name: "description", label: "DESKRIPSI", type: "textarea", value: existing?.description, maxlength: 500 },
+      { name: "price", label: "HARGA (IDR)", type: "number", value: existing?.price, min: 1, max: 100000000, required: true },
+      { name: "duration_days", label: "DURASI (HARI)", type: "number", value: existing?.duration_days, min: 1, max: 3650, required: true },
+      { name: "features", label: "FITUR (pisahkan dengan koma)", type: "csv", value: (existing?.features || ["AI Coach", "Custom Equipment"]).join(", ") },
+      { name: "is_active", label: "PAKET AKTIF", type: "checkbox", value: existing?.is_active ?? true },
+      { name: "sort_order", label: "URUTAN", type: "number", value: existing?.sort_order ?? 0, min: 0 },
+    ],
+    onSubmit: async (body) => {
+      body.currency = existing?.currency || "IDR";
+      if (existing) await api.adminUpdatePricing(existing.id, body);
+      else await api.adminCreatePricing(body);
+      toast(existing ? "Paket berhasil diperbarui ✅" : "Paket berhasil ditambahkan ✅");
+      await renderRoute();
+    },
+  });
 }
 
 async function deletePricingConfirm(id) {
-  if (!window.confirm("Hapus/nonaktifkan paket ini?")) return;
+  if (!await confirmAdminAction("Hapus/nonaktifkan paket ini?")) return;
   try {
     await api.adminDeletePricing(id);
     toast("Paket diperbarui ✅");
@@ -1787,8 +2082,8 @@ async function renderProgress(app) {
     api.listUserLogs(state.user.id, {
       limit: 20,
       offset: history.offset,
-      sort: "tanggal",
-      order: "desc",
+      sort: history.sort,
+      order: history.order,
       mulai: history.from,
       sampai: history.to,
       keyword: history.keyword,
@@ -1808,6 +2103,7 @@ async function renderProgress(app) {
       }))
     );
     g.kcal = g.logs.reduce((s, l) => s + num(l.total_kalori), 0);
+    g.duration = g.logs.reduce((s, l) => s + num(l.durasi_menit), 0);
   }
 
   const frekuensi = new Map();
@@ -1903,6 +2199,21 @@ async function renderProgress(app) {
             ).join("")}
           </select>
         </div>
+        <div class="col-6">
+          <label class="fit-mono form-label" for="historySort">URUTKAN</label>
+          <select class="form-select fit-input" id="historySort">
+            <option value="tanggal" ${history.sort === "tanggal" ? "selected" : ""}>Tanggal</option>
+            <option value="durasi_menit" ${history.sort === "durasi_menit" ? "selected" : ""}>Durasi sesi</option>
+            <option value="total_kalori" ${history.sort === "total_kalori" ? "selected" : ""}>Kalori</option>
+          </select>
+        </div>
+        <div class="col-6">
+          <label class="fit-mono form-label" for="historyOrder">URUTAN</label>
+          <select class="form-select fit-input" id="historyOrder">
+            <option value="desc" ${history.order === "desc" ? "selected" : ""}>Terbesar / terbaru</option>
+            <option value="asc" ${history.order === "asc" ? "selected" : ""}>Terkecil / terlama</option>
+          </select>
+        </div>
       </div>
       <div class="d-flex gap-2 mt-3">
         <button class="btn fit-btn-primary" type="submit">FILTER RIWAYAT</button>
@@ -1917,7 +2228,7 @@ async function renderProgress(app) {
                 <div class="d-flex justify-content-between align-items-start mb-2">
                   <div>
                     <div class="fit-display" style="font-size:.95rem">${fmtDateUpper(g.date)}</div>
-                    <div class="fit-mono">${g.exercises.length} exercises logged · ${Math.round(g.kcal)} kcal</div>
+                    <div class="fit-mono">${g.exercises.length} exercises · ${Math.round(g.duration)} min · ${Math.round(g.kcal)} kcal</div>
                   </div>
                   ${g.iso === today ? `<span class="fit-badge-lime">TODAY</span>` : ""}
                 </div>
@@ -1955,11 +2266,13 @@ async function renderProgress(app) {
     history.keyword = $("#historyKeyword").value.trim();
     history.equipment = $("#historyEquipment").value;
     history.body_part = $("#historyBodyPart").value;
+    history.sort = $("#historySort").value;
+    history.order = $("#historyOrder").value;
     history.offset = 0;
     renderRoute();
   });
   $("#clearHistoryFilters").addEventListener("click", () => {
-    Object.assign(history, { from: "", to: "", keyword: "", equipment: "", body_part: "", offset: 0 });
+    Object.assign(history, { from: "", to: "", keyword: "", equipment: "", body_part: "", sort: "tanggal", order: "desc", offset: 0 });
     renderRoute();
   });
   $("#historyPrevious")?.addEventListener("click", () => {
@@ -1990,6 +2303,7 @@ function bukaModalProfil() {
   $("#pfUmur").value = u.umur ?? "";
   $("#pfTinggi").value = u.tinggi_badan ?? "";
   $("#pfBerat").value = u.berat_badan ?? "";
+  $("#pfGoal").value = u.tujuan_fitness ?? "";
   $("#pfEmail").textContent = `${u.email} · ${u.is_premium ? "PREMIUM" : "FREE"}`;
   $("#pfError").textContent = "";
   $$("[data-gender]").forEach((b) => b.classList.toggle("active", b.dataset.gender === u.gender));
@@ -2019,6 +2333,7 @@ function bindProfile() {
       gender: genderAktif ? genderAktif.dataset.gender : null,
       berat_badan: angkaAtauNull($("#pfBerat").value),
       tinggi_badan: angkaAtauNull($("#pfTinggi").value),
+      tujuan_fitness: $("#pfGoal").value.trim(),
     };
 
     try {
@@ -2057,7 +2372,7 @@ window.addEventListener("hashchange", () => {
 document.addEventListener("DOMContentLoaded", async () => {
   applyTheme(currentTheme());
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/service-worker.js").then((registration) => {
+    navigator.serviceWorker.register("/service-worker.js?v=3").then((registration) => {
       registration.addEventListener("updatefound", () => {
         const newWorker = registration.installing;
         newWorker?.addEventListener("statechange", () => {

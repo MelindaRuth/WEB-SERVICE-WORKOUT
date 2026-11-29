@@ -11,6 +11,10 @@ const {
 } = require("../models");
 const fs = require("fs");
 const path = require("path");
+const axios = require("axios");
+const crypto = require("crypto");
+
+const GEMINI_IMAGE_MODEL = process.env.GEMINI_IMAGE_MODEL || "gemini-nano-banana-2.1";
 
 const audit = async (req, action, entityType, entityId, beforeData, afterData) =>
   AdminActionLog.create({
@@ -165,6 +169,7 @@ const listUsers = async (req, res) => {
   if (includeDeletedOnly) where.deleted_at = { [Op.ne]: null };
   const { count, rows } = await User.findAndCountAll({
     where,
+    attributes: ["id", "nama", "username", "email", "role", "is_premium", "createdAt", "deletedAt"],
     limit,
     offset,
     order: [["id", "ASC"]],
@@ -195,8 +200,6 @@ const deleteUserAdmin = async (req, res) => {
     const adminCount = await User.count({ where: { role: "admin" } });
     if (adminCount <= 1) return res.status(409).json({ status: "fail", message: "Tidak boleh menghapus administrator terakhir" });
   }
-  const logCount = await WorkoutLog.count({ where: { user_id: user.id } });
-  if (logCount > 0) return res.status(409).json({ status: "fail", message: `User masih memiliki ${logCount} workout log aktif` });
   const before = user.get({ plain: true });
   await user.destroy();
   await audit(req, "soft_delete", "user", user.id, before, { deleted_at: new Date() });
@@ -220,11 +223,14 @@ const listExercisesAdmin = async (req, res) => {
   if (req.query.keyword) where.nama_latihan = { [Op.like]: `%${String(req.query.keyword).trim()}%` };
   if (req.query.category) where.kategori = req.query.category;
   if (req.query.equipment) where.equipment = req.query.equipment;
+  const allowedSort = ["id", "nama_latihan", "kategori", "equipment", "body_part", "kalori_per_menit", "is_premium_only"];
+  const sort = allowedSort.includes(req.query.sort) ? req.query.sort : "id";
+  const direction = String(req.query.order).toLowerCase() === "desc" ? "DESC" : "ASC";
   const { count, rows } = await Exercise.findAndCountAll({
     where,
     limit,
     offset,
-    order: [["id", "ASC"]],
+    order: [[sort, direction]],
   });
   return res.status(200).json({ status: "success", total: count, limit, offset, data: rows });
 };
@@ -300,6 +306,73 @@ const createExerciseMedia = async (req, res) => {
   return res.status(201).json({ status: "success", message: "Media exercise berhasil ditambahkan", data: media });
 };
 
+const generateExerciseImage = async (req, res) => {
+  const exercise = await Exercise.findByPk(req.params.id);
+  if (!exercise) return res.status(404).json({ status: "fail", message: "Exercise tidak ditemukan" });
+  if (!process.env.GEMINI_API_KEY) {
+    return res.status(503).json({ status: "fail", message: "Gemini Image belum dikonfigurasi" });
+  }
+
+  let generatedFile;
+  try {
+    const response = await axios.post(
+      "https://generativelanguage.googleapis.com/v1beta/interactions",
+      {
+        model: GEMINI_IMAGE_MODEL,
+        input: [{ type: "text", text: req.validated.prompt }],
+      },
+      {
+        headers: {
+          "x-goog-api-key": process.env.GEMINI_API_KEY,
+          "Content-Type": "application/json",
+          "Api-Revision": "2026-05-20",
+        },
+        timeout: Number(process.env.GEMINI_IMAGE_TIMEOUT_MS) || 90000,
+      }
+    );
+    const imageOutput = response.data?.output_image;
+    if (!imageOutput?.data) {
+      return res.status(502).json({ status: "fail", message: "Gemini tidak mengembalikan gambar. Periksa model dan prompt." });
+    }
+
+    const mimeType = String(imageOutput.mime_type || "").toLowerCase();
+    const extensions = { "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp" };
+    const extension = extensions[mimeType];
+    if (!extension) {
+      return res.status(502).json({ status: "fail", message: "Format gambar dari Gemini tidak didukung" });
+    }
+    const imageBuffer = Buffer.from(imageOutput.data, "base64");
+    if (!imageBuffer.length || imageBuffer.length > 20 * 1024 * 1024) {
+      return res.status(502).json({ status: "fail", message: "Ukuran gambar hasil Gemini tidak valid" });
+    }
+
+    const uploadDir = path.join(process.cwd(), "public", "uploads", "exercises");
+    await fs.promises.mkdir(uploadDir, { recursive: true });
+    const filename = `generated-${Date.now()}-${crypto.randomBytes(8).toString("hex")}${extension}`;
+    generatedFile = path.join(uploadDir, filename);
+    await fs.promises.writeFile(generatedFile, imageBuffer, { flag: "wx" });
+
+    if (req.validated.is_primary) {
+      await ExerciseMedia.update({ is_primary: false }, { where: { exercise_id: exercise.id } });
+    }
+    const media = await ExerciseMedia.create({
+      exercise_id: exercise.id,
+      media_type: "image",
+      url: `/uploads/exercises/${filename}`,
+      source: "text_to_image",
+      prompt: req.validated.prompt,
+      status: "ready",
+      is_primary: Boolean(req.validated.is_primary),
+    });
+    await audit(req, "generate", "exercise_media", media.id, null, media.get({ plain: true }));
+    return res.status(201).json({ status: "success", message: "Gambar exercise berhasil dibuat", data: media });
+  } catch (err) {
+    if (generatedFile) await fs.promises.unlink(generatedFile).catch(() => {});
+    console.error("[GEMINI IMAGE] Generation failed:", err.response?.status || err.code || err.message);
+    return res.status(502).json({ status: "fail", message: "Gagal membuat gambar dari Gemini. Periksa konfigurasi dan coba lagi." });
+  }
+};
+
 const deleteExerciseMedia = async (req, res) => {
   const media = await ExerciseMedia.findByPk(req.params.mediaId);
   if (!media) return res.status(404).json({ status: "fail", message: "Media tidak ditemukan" });
@@ -330,6 +403,21 @@ const listUserWorkoutLogsAdmin = async (req, res) => {
   return res.status(200).json({ status: "success", data: logs });
 };
 
+const listAuditLogs = async (req, res) => {
+  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+  const offset = Math.max(Number(req.query.offset) || 0, 0);
+  const where = {};
+  if (req.query.action) where.action = req.query.action;
+  if (req.query.entity_type) where.entity_type = req.query.entity_type;
+  const { count, rows } = await AdminActionLog.findAndCountAll({
+    where,
+    limit,
+    offset,
+    order: [["created_at", "DESC"]],
+  });
+  return res.status(200).json({ status: "success", total: count, limit, offset, data: rows });
+};
+
 module.exports = {
   dashboard,
   listEquipments,
@@ -350,7 +438,9 @@ module.exports = {
   deleteExerciseAdmin,
   listExerciseMedia,
   createExerciseMedia,
+  generateExerciseImage,
   deleteExerciseMedia,
   listUserPaymentsAdmin,
   listUserWorkoutLogsAdmin,
+  listAuditLogs,
 };

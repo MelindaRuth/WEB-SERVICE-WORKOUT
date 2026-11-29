@@ -121,6 +121,9 @@ const loginUser = async (req, res) => {
       .json({ status: "fail", message: "Email atau password salah" });
   }
 
+  if (user.is_premium && user.premium_expires_at && new Date(user.premium_expires_at) <= new Date()) {
+    await user.update({ is_premium: false });
+  }
   const { password: _buang, ...tanpaPassword } = user.get({ plain: true });
   const refreshToken = signRefreshToken(user);
   const refreshPayload = verifyRefreshToken(refreshToken);
@@ -146,7 +149,6 @@ const loginUser = async (req, res) => {
     data: {
       ...tanpaPassword,
       access_token: signAccessToken(user),
-      refresh_token: signRefreshToken(user),
     },
   });
 };
@@ -199,6 +201,9 @@ const getAllUsers = async (req, res) => {
 /* GET /api/v1/users/:id                                               */
 /* ================================================================== */
 const getUserById = async (req, res) => {
+  if (req.auth.role !== "admin" && Number(req.auth.user_id) !== Number(req.params.id)) {
+    return res.status(403).json({ status: "fail", message: "Tidak dapat melihat profil user lain" });
+  }
   // paranoid:true otomatis mengecualikan baris yang sudah soft-deleted,
   // jadi user terhapus tetap menghasilkan 404 di sini.
   const user = await User.findByPk(req.params.id, {
@@ -213,6 +218,10 @@ const getUserById = async (req, res) => {
     return res
       .status(404)
       .json({ status: "fail", message: `User dengan id ${req.params.id} tidak ditemukan` });
+  }
+
+  if (user.is_premium && user.premium_expires_at && new Date(user.premium_expires_at) <= new Date()) {
+    await user.update({ is_premium: false });
   }
 
   return res.status(200).json({ status: "success", data: user });

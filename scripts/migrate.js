@@ -104,6 +104,14 @@ const main = async () => {
           "ALTER TABLE `users` ADD COLUMN `role` ENUM('user','admin') NOT NULL DEFAULT 'user' AFTER `is_premium`"
         );
       }
+      const [updatedUserColumns] = await koneksi.query("SHOW COLUMNS FROM `users`");
+      const userColumnNames = new Set(updatedUserColumns.map((column) => column.Field));
+      if (!userColumnNames.has("premium_expires_at")) {
+        await koneksi.query("ALTER TABLE `users` ADD COLUMN `premium_expires_at` DATETIME NULL");
+      }
+      if (!userColumnNames.has("tujuan_fitness")) {
+        await koneksi.query("ALTER TABLE `users` ADD COLUMN `tujuan_fitness` VARCHAR(120) NULL");
+      }
       await koneksi.query(bacaSql("phase-a.sql"));
       console.log("[migrate] Fondasi Phase A ditambahkan tanpa reset tabel lama.");
     }

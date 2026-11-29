@@ -42,6 +42,8 @@ CREATE TABLE `users` (
   `email`         VARCHAR(100)  NOT NULL,
   `password`      VARCHAR(255)  NOT NULL,
   `is_premium`    TINYINT(1)    NOT NULL DEFAULT 0,
+  `premium_expires_at` DATETIME NULL,
+  `tujuan_fitness` VARCHAR(120) NULL,
   `role`          ENUM('user','admin') NOT NULL DEFAULT 'user',
   `umur`          TINYINT UNSIGNED NULL,
   `gender`        ENUM('male','female') NULL,

@@ -104,6 +104,7 @@ const userRegisterSchema = Joi.object({
       "number.min": "Field tinggi_badan tidak masuk akal (minimal 50 cm)",
       "number.max": "Field tinggi_badan tidak masuk akal (maksimal 250 cm)",
     }),
+  tujuan_fitness: Joi.string().trim().max(120).optional().allow(null, ""),
 
   // is_premium SENGAJA tidak ada di sini: registrasi tidak boleh memilih
   // statusnya sendiri. `stripUnknown:true` membuang field ini kalau klien
@@ -130,13 +131,6 @@ const userLoginSchema = Joi.object({
     "string.empty": "Field password tidak boleh kosong",
     "string.max": "Field password maksimal 72 karakter",
     "string.base": "Field password harus berupa teks",
-  }),
-});
-
-const authRefreshSchema = Joi.object({
-  refresh_token: Joi.string().trim().required().messages({
-    "any.required": "Field refresh_token wajib diisi",
-    "string.empty": "Field refresh_token tidak boleh kosong",
   }),
 });
 
@@ -211,6 +205,7 @@ const userUpdateSchema = Joi.object({
       "number.min": "Field tinggi_badan tidak masuk akal (minimal 50 cm)",
       "number.max": "Field tinggi_badan tidak masuk akal (maksimal 250 cm)",
     }),
+  tujuan_fitness: Joi.string().trim().max(120).optional().allow(null, ""),
 
   is_premium: Joi.boolean().optional().messages({
     "boolean.base": "Field is_premium harus berupa true/false",
@@ -321,7 +316,7 @@ const exerciseQuerySchema = Joi.object({
 }).messages({ "object.unknown": "Parameter filter tidak dikenal" });
 
 const userWorkoutLogsQuerySchema = Joi.object({
-  sort: Joi.string().valid("id", "tanggal", "total_kalori", "createdAt").optional(),
+  sort: Joi.string().valid("id", "tanggal", "total_kalori", "durasi_menit", "createdAt").optional(),
   order: Joi.string().lowercase().valid("asc", "desc").optional(),
   limit: Joi.number().integer().min(1).max(100).optional(),
   offset: Joi.number().integer().min(0).optional(),
@@ -439,6 +434,8 @@ const recommendationSchema = Joi.object({
       "string.base": "Field kondisi harus berupa teks",
     }),
 
+  tujuan_fitness: Joi.string().trim().max(120).optional().allow(null, ""),
+
   kategori: Joi.string().trim().valid(...KATEGORI).optional().messages({
     "any.only": `Field kategori harus salah satu dari: ${KATEGORI.join(", ")}`,
     "string.base": "Field kategori harus berupa teks",
@@ -550,6 +547,11 @@ const exerciseMediaCreateSchema = Joi.object({
   credit: Joi.string().trim().max(255).optional().allow(null, ""),
 });
 
+const exerciseImageGenerationSchema = Joi.object({
+  prompt: Joi.string().trim().min(10).max(1000).required(),
+  is_primary: Joi.boolean().optional().default(false),
+});
+
 /* ================================================================== */
 /* FACTORY MIDDLEWARE                                                  */
 /* ================================================================== */
@@ -591,7 +593,6 @@ module.exports = {
   schemas: {
     userRegisterSchema,
     userLoginSchema,
-    authRefreshSchema,
     userUpdateSchema,
     exerciseCreateSchema,
     exerciseUpdateSchema,
@@ -608,5 +609,6 @@ module.exports = {
     adminExerciseCreateSchema,
     adminExerciseUpdateSchema,
     exerciseMediaCreateSchema,
+    exerciseImageGenerationSchema,
   },
 };

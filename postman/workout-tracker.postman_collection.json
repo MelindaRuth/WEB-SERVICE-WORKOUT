@@ -7,6 +7,11 @@
   },
   "variable": [
     {
+      "key": "accessToken",
+      "value": "",
+      "type": "string"
+    },
+    {
       "key": "baseUrl",
       "value": "{{baseUrl}}",
       "type": "string"
@@ -87,6 +92,16 @@
       "type": "string"
     }
   ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  },
   "item": [
     {
       "name": "00 - Info",
@@ -152,14 +167,14 @@
           ]
         },
         {
-          "name": "POST /users/login - VALID (akun seed Sari, password benar)",
+          "name": "POST /users/login - VALID (akun admin seed, password benar)",
           "request": {
             "method": "POST",
             "header": [],
             "url": "{{baseUrl}}/api/v1/users/login",
             "body": {
               "mode": "raw",
-              "raw": "\"{\\\"email\\\":\\\"sari@test.com\\\",\\\"password\\\":\\\"password123\\\"}\"",
+              "raw": "{\"email\":\"admin@fitai.local\",\"password\":\"password123\"}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -175,10 +190,11 @@
                 "exec": [
                   "pm.test(\"Status 200 OK\", () => pm.response.to.have.status(200));",
                   "const j = pm.response.json();",
-                  "pm.test(\"login mengembalikan profil user\", () => pm.expect(j.data.email).to.eql(\"sari@test.com\"));",
+                  "pm.test(\"login mengembalikan profil Admin\", () => pm.expect(j.data.email).to.eql(\"admin@fitai.local\"));",
                   "pm.test(\"password TIDAK pernah dibocorkan\", () => pm.expect(j.data).to.not.have.property(\"password\"));",
-                  "pm.test(\"akun seed memang premium\", () => pm.expect(j.data.is_premium).to.eql(true));",
+                  "pm.test(\"role Admin tersedia pada token login\", () => pm.expect(j.data.role).to.eql(\"admin\"));",
                   "pm.test(\"tersedia field profil lengkap\", () => pm.expect(j.data).to.have.property(\"username\"));",
+                  "pm.collectionVariables.set(\"accessToken\", j.data.access_token);",
                   "pm.collectionVariables.set(\"loginEmail\", j.data.email);"
                 ]
               }
@@ -193,7 +209,7 @@
             "url": "{{baseUrl}}/api/v1/users/login",
             "body": {
               "mode": "raw",
-              "raw": "\"{\\\"email\\\":\\\"sari@test.com\\\",\\\"password\\\":\\\"passwordsalah\\\"}\"",
+              "raw": "{\"email\":\"admin@fitai.local\",\"password\":\"passwordsalah\"}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -224,7 +240,7 @@
             "url": "{{baseUrl}}/api/v1/users/login",
             "body": {
               "mode": "raw",
-              "raw": "\"{\\\"email\\\":\\\"tiada@test.com\\\",\\\"password\\\":\\\"apapun123\\\"}\"",
+              "raw": "{\"email\":\"tiada@test.com\",\"password\":\"apapun123\"}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -254,7 +270,7 @@
             "url": "{{baseUrl}}/api/v1/users/login",
             "body": {
               "mode": "raw",
-              "raw": "\"{\\\"email\\\":\\\"bukan-email\\\",\\\"password\\\":\\\"\\\"}\"",
+              "raw": "{\"email\":\"bukan-email\",\"password\":\"\"}",
               "options": {
                 "raw": {
                   "language": "json"

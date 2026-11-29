@@ -24,6 +24,7 @@ VALUES
    '$2b$10$RnmzCO/TlujrwKu.jis0G..8X8KytdbQEEYBE4h0TDAMiPqqnLPeK',
    0,'admin',NOW(),NOW());
 
+
 CREATE TABLE IF NOT EXISTS `equipments` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `name` VARCHAR(100) NOT NULL,

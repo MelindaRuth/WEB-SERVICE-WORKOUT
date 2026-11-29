@@ -6,7 +6,7 @@
  * menampilkan `message` (pesan Bahasa Indonesia dari backend/Joi).
  */
 const API_BASE = "/api/v1";
-const AUTH_KEYS = { access: "fitai_access_token", refresh: "fitai_refresh_token" };
+const AUTH_KEYS = { access: "fitai_access_token" };
 
 class ApiError extends Error {
   constructor(message, status, errors, payload) {
@@ -102,7 +102,7 @@ async function refreshAccessToken() {
 
 function clearSession() {
   localStorage.removeItem(AUTH_KEYS.access);
-  localStorage.removeItem(AUTH_KEYS.refresh);
+  localStorage.removeItem("fitai_refresh_token");
   localStorage.removeItem("fitai_user_id");
 }
 
@@ -130,12 +130,15 @@ const api = {
   getLog: (id) => request(`/workout-logs/${id}`),
   getStatistik: (userId, range) =>
     request("/workout-logs/statistik", { query: { user_id: userId, ...range } }),
+  listActivePricingPlans: () => request("/payments/plans"),
+  createPaymentTransaction: (planId) => request("/payments/transaction", { method: "POST", body: { plan_id: planId } }),
 
   /* -------------------------- RECOMMENDATION ----------------------- */
   generate: (body) => request("/recommendations/generate", { body, method: "POST" }),
 
   /* ------------------------------ ADMIN ---------------------------- */
   adminDashboard: () => request("/admin/dashboard"),
+  adminListAuditLogs: (query) => request("/admin/audit-logs", { query }),
   adminListUsers: (query) => request("/admin/users", { query }),
   adminUpdateUser: (id, body) => request(`/admin/users/${id}`, { method: "PATCH", body }),
   adminDeleteUser: (id) => request(`/admin/users/${id}`, { method: "DELETE" }),
@@ -197,4 +200,6 @@ const api = {
     if (!res.ok) throw new ApiError(json.message || "Upload media gagal", res.status, json.errors, json);
     return json;
   },
+  adminGenerateExerciseImage: (exerciseId, body) =>
+    request(`/admin/exercises/${exerciseId}/media/generate`, { method: "POST", body }),
 };

@@ -142,13 +142,19 @@ const panggilGemini = async (prompt) => {
 /* POST /api/v1/recommendations/generate                               */
 /* ================================================================== */
 const generateRecommendation = async (req, res) => {
-  const { user_id, kondisi, kategori, durasi_menit, peralatan, jumlah_hari } = req.validated;
+  const { user_id, kondisi, tujuan_fitness, kategori, durasi_menit, peralatan, jumlah_hari } = req.validated;
 
   const user = await User.findByPk(user_id);
   if (!user) {
     return res
       .status(404)
       .json({ status: "fail", message: `User dengan id ${user_id} tidak ditemukan` });
+  }
+  if (req.auth.role !== "admin" && Number(req.auth.user_id) !== Number(user.id)) {
+    return res.status(403).json({ status: "fail", message: "Tidak dapat membuat rekomendasi untuk user lain" });
+  }
+  if (user.is_premium && user.premium_expires_at && new Date(user.premium_expires_at) <= new Date()) {
+    await user.update({ is_premium: false });
   }
 
   // ---------------- FREE: template statis dari DB, tidak sentuh Gemini ----
@@ -184,15 +190,24 @@ const generateRecommendation = async (req, res) => {
     ? [...new Set(equipmentInput.canonical.flatMap((equipment) => equipment === "matras" ? ["matras", "bodyweight"] : [equipment]))]
     : undefined;
   // ---------------- PREMIUM: Gemini + gabungan data DB -------------------
+  const goal = tujuan_fitness || user.tujuan_fitness || "kebugaran umum";
+  const profile = [
+    user.umur ? `umur ${user.umur} tahun` : null,
+    user.gender ? `gender ${user.gender}` : null,
+    user.berat_badan ? `berat ${user.berat_badan} kg` : null,
+    user.tinggi_badan ? `tinggi ${user.tinggi_badan} cm` : null,
+  ].filter(Boolean).join(", ");
   const prompt =
-    `Kamu pelatih kebugaran. Buatkan rutinitas ${jumlah_hari ? `${jumlah_hari} hari` : "latihan"} yang aman dan realistis. ` +
-    `Kondisi user: "${kondisi}". ` +
+    `Kamu pelatih kebugaran dan edukator nutrisi umum. Buatkan rutinitas ${jumlah_hari ? `${jumlah_hari} hari` : "latihan"} yang aman dan realistis. ` +
+    `Tujuan utama: "${goal}". Kondisi/catatan user: "${kondisi}". ` +
+    (profile ? `Data profil yang user berikan: ${profile}. Gunakan sebagai konteks personalisasi, jangan membuat diagnosis medis. ` : "") +
     (kategori ? `Fokus: ${kategori}. ` : "") +
     (durasi_menit ? `Durasi total ${durasi_menit} menit. ` : "") +
     (peralatan
       ? `HANYA gunakan peralatan berikut dan jangan menyarankan alat lain: ${peralatan}. `
       : "Gunakan peralatan umum yang tersedia. ") +
-    `Berikan pembagian hari, latihan, set, dan repetisi.`;
+    `Berikan pembagian hari, latihan, set, repetisi, dan waktu istirahat. ` +
+    `Tambahkan bagian "Saran nutrisi" dengan contoh makanan praktis untuk tujuan tersebut dan penjelaskan bahwa porsi/kebutuhan kalori adalah estimasi umum, bukan nasihat medis. Jangan menjanjikan hasil atau menganjurkan diet ekstrem.`;
 
   // Fallback selalu disiapkan lebih dulu supaya kegagalan sekecil apa pun
   // tidak membuat klien pulang tangan hampa.

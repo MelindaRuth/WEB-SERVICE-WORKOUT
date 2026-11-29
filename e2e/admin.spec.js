@@ -14,7 +14,6 @@ test("admin can login and open management panels", async ({ page }) => {
           role: "admin",
           is_premium: false,
           access_token: "test-access-token",
-          refresh_token: "test-refresh-token",
         },
       }),
     });

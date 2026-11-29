@@ -108,6 +108,17 @@ module.exports = (sequelize, DataTypes) => {
         defaultValue: false, // registrasi baru selalu mulai sebagai user Free
       },
 
+      premium_expires_at: {
+        type: DataTypes.DATE,
+        allowNull: true,
+      },
+
+      tujuan_fitness: {
+        type: DataTypes.STRING(120),
+        allowNull: true,
+        validate: { len: { args: [0, 120], msg: "Tujuan fitness maksimal 120 karakter" } },
+      },
+
       role: {
         type: DataTypes.ENUM("user", "admin"),
         allowNull: false,
@@ -206,6 +217,8 @@ module.exports = (sequelize, DataTypes) => {
             "email",
             "password",
             "is_premium",
+            "premium_expires_at",
+            "tujuan_fitness",
             "role",
             "umur",
             "gender",
