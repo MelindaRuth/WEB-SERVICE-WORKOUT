@@ -2,7 +2,7 @@
  * ROUTES PAYMENT — /api/v1/payments (integrasi Midtrans)
  * ======================================================
  * Hanya "URL mana memanggil fungsi mana" (CONTEXT.md §1). Tidak ada if/logika.
- * Paket aktif bersifat publik; transaksi dan webhook memakai POST.
+ * Kedua jalur khusus POST; method lain ditangkap methodNotAllowed -> 405.
  */
 const express = require("express");
 const router = express.Router();
@@ -14,13 +14,7 @@ const { requireAuth } = require("../middlewares/auth");
 const {
   createTransaction,
   midtransNotification,
-  listActivePlans,
 } = require("../controllers/paymentController");
-
-router
-  .route("/plans")
-  .get(listActivePlans)
-  .all(methodNotAllowed("GET"));
 
 // "/transaction" -> klien minta token Snap untuk mulai membayar.
 router

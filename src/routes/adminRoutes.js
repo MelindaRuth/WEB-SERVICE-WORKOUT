@@ -31,7 +31,6 @@ const {
   listUserPaymentsAdmin,
   listUserWorkoutLogsAdmin,
   generateExerciseImage,
-  listAuditLogs,
 } = require("../controllers/adminController");
 
 const uploadDir = path.join(process.cwd(), "public", "uploads", "exercises");
@@ -81,7 +80,6 @@ const upload = multer({
 router.use(requireAuth, requireAdmin);
 
 router.route("/dashboard").get(dashboard).all(methodNotAllowed("GET"));
-router.route("/audit-logs").get(listAuditLogs).all(methodNotAllowed("GET"));
 
 router
   .route("/users")
@@ -134,11 +132,6 @@ router
   .all(methodNotAllowed("PATCH", "DELETE"));
 
 router
-  .route("/exercises/:id/media/generate")
-  .post(validate(schemas.exerciseImageGenerationSchema), generateExerciseImage)
-  .all(methodNotAllowed("POST"));
-
-router
   .route("/exercises/:id/media")
   .get(listExerciseMedia)
   .post(upload.single("file"), validate(schemas.exerciseMediaCreateSchema), createExerciseMedia)
@@ -166,5 +159,10 @@ router
   .get(listRefreshSessions)
   .post(logoutAllSessions)
   .all(methodNotAllowed("GET", "POST"));
+
+router
+  .route("/exercises/:id/generate-image")
+  .post(validate(schemas.exerciseImageGenerateSchema), generateExerciseImage)
+  .all(methodNotAllowed("POST"));
 
 module.exports = router;

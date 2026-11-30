@@ -104,7 +104,6 @@ const userRegisterSchema = Joi.object({
       "number.min": "Field tinggi_badan tidak masuk akal (minimal 50 cm)",
       "number.max": "Field tinggi_badan tidak masuk akal (maksimal 250 cm)",
     }),
-  tujuan_fitness: Joi.string().trim().max(120).optional().allow(null, ""),
 
   // is_premium SENGAJA tidak ada di sini: registrasi tidak boleh memilih
   // statusnya sendiri. `stripUnknown:true` membuang field ini kalau klien
@@ -132,6 +131,10 @@ const userLoginSchema = Joi.object({
     "string.max": "Field password maksimal 72 karakter",
     "string.base": "Field password harus berupa teks",
   }),
+});
+
+const authRefreshSchema = Joi.object({
+  refresh_token: Joi.string().trim().optional(),
 });
 
 // PUT /api/v1/users/:id — update profil. Email & password TIDAK diubah
@@ -205,7 +208,6 @@ const userUpdateSchema = Joi.object({
       "number.min": "Field tinggi_badan tidak masuk akal (minimal 50 cm)",
       "number.max": "Field tinggi_badan tidak masuk akal (maksimal 250 cm)",
     }),
-  tujuan_fitness: Joi.string().trim().max(120).optional().allow(null, ""),
 
   is_premium: Joi.boolean().optional().messages({
     "boolean.base": "Field is_premium harus berupa true/false",
@@ -293,7 +295,7 @@ const exerciseUpdateSchema = Joi.object({
   }),
   kalori_per_menit: aturKalori.optional(),
   is_premium_only: aturPremiumOnly.optional(),
-});
+}).min(1);
 
 const exerciseQuerySchema = Joi.object({
   kategori: Joi.string().valid(...KATEGORI).optional().messages({
@@ -434,8 +436,6 @@ const recommendationSchema = Joi.object({
       "string.base": "Field kondisi harus berupa teks",
     }),
 
-  tujuan_fitness: Joi.string().trim().max(120).optional().allow(null, ""),
-
   kategori: Joi.string().trim().valid(...KATEGORI).optional().messages({
     "any.only": `Field kategori harus salah satu dari: ${KATEGORI.join(", ")}`,
     "string.base": "Field kategori harus berupa teks",
@@ -535,22 +535,14 @@ const adminExerciseCreateSchema = Joi.object({
   is_premium_only: Joi.boolean().optional().default(false),
 });
 
-const adminExerciseUpdateSchema = adminExerciseCreateSchema.fork(
-  ["nama_latihan", "kategori", "kalori_per_menit"],
-  (schema) => schema.optional()
-);
-
-const exerciseMediaCreateSchema = Joi.object({
-  source: Joi.string().valid("upload", "text_to_image", "external").optional().default("upload"),
-  prompt: Joi.string().trim().max(1000).optional().allow(null, ""),
-  is_primary: Joi.boolean().optional().default(false),
-  credit: Joi.string().trim().max(255).optional().allow(null, ""),
-});
-
-const exerciseImageGenerationSchema = Joi.object({
-  prompt: Joi.string().trim().min(10).max(1000).required(),
-  is_primary: Joi.boolean().optional().default(false),
-});
+const adminExerciseUpdateSchema = Joi.object({
+  nama_latihan: Joi.string().trim().min(3).max(100).optional(),
+  kategori: Joi.string().valid(...KATEGORI).optional(),
+  equipment: Joi.string().valid(...EQUIPMENT).optional(),
+  body_part: Joi.string().valid(...BODY_PARTS).optional(),
+  kalori_per_menit: Joi.number().positive().max(50).optional(),
+  is_premium_only: Joi.boolean().optional(),
+}).min(1);
 
 /* ================================================================== */
 /* FACTORY MIDDLEWARE                                                  */
@@ -587,12 +579,30 @@ const validate = (schema, source = "body") => (req, res, next) => {
   return next();
 };
 
+const exerciseImageGenerateSchema = Joi.object({
+  prompt: Joi.string().trim().min(10).max(1000).required().messages({
+    "any.required": "Field prompt wajib diisi",
+    "string.empty": "Field prompt tidak boleh kosong",
+    "string.min": "Field prompt minimal 10 karakter",
+    "string.max": "Field prompt maksimal 1000 karakter",
+  }),
+  is_primary: Joi.boolean().optional().default(true),
+});
+
+const exerciseMediaCreateSchema = Joi.object({
+  source: Joi.string().valid("upload", "text_to_image", "external").optional().default("upload"),
+  prompt: Joi.string().trim().max(1000).optional().allow(null, ""),
+  is_primary: Joi.boolean().optional().default(false),
+  credit: Joi.string().trim().max(255).optional().allow(null, ""),
+});
+
 module.exports = {
   validate,
   KATEGORI,
   schemas: {
     userRegisterSchema,
     userLoginSchema,
+    authRefreshSchema,
     userUpdateSchema,
     exerciseCreateSchema,
     exerciseUpdateSchema,
@@ -609,6 +619,6 @@ module.exports = {
     adminExerciseCreateSchema,
     adminExerciseUpdateSchema,
     exerciseMediaCreateSchema,
-    exerciseImageGenerationSchema,
+    exerciseImageGenerateSchema,
   },
 };

@@ -20,9 +20,6 @@ const requireAuth = async (req, res, next) => {
     if (!user) {
       return res.status(401).json({ status: "fail", message: "Sesi tidak valid" });
     }
-    if (user.is_premium && user.premium_expires_at && new Date(user.premium_expires_at) <= new Date()) {
-      await user.update({ is_premium: false });
-    }
     req.auth = {
       user,
       user_id: user.id,
@@ -54,7 +51,7 @@ const refreshCookieOptions = () => ({
 
 const refreshAccessToken = async (req, res) => {
   try {
-    const presentedToken = req.cookies?.[REFRESH_COOKIE];
+    const presentedToken = req.cookies?.[REFRESH_COOKIE] || req.validated?.refresh_token;
     if (!presentedToken) return res.status(401).json({ status: "fail", message: "Refresh token diperlukan" });
 
     const payload = verifyRefreshToken(presentedToken);
@@ -103,7 +100,7 @@ const refreshAccessToken = async (req, res) => {
 };
 
 const logoutCurrentSession = async (req, res) => {
-  const token = req.cookies?.[REFRESH_COOKIE];
+  const token = req.cookies?.[REFRESH_COOKIE] || req.body?.refresh_token;
   if (token) {
     await RefreshSession.update(
       { revoked_at: new Date(), revoked_reason: "logout" },

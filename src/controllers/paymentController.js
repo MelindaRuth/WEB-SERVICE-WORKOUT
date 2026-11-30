@@ -48,15 +48,6 @@ const ORDER_ID_RE = /^PREM-(\d+)-\d+$/;
 // Status yang berarti "uang masuk" dan boleh menaikkan premium.
 const STATUS_LUNAS = ["settlement", "capture"];
 
-const listActivePlans = async (req, res) => {
-  const plans = await PricingPlan.findAll({
-    where: { is_active: true },
-    attributes: ["id", "code", "name", "description", "price", "currency", "duration_days", "features"],
-    order: [["sort_order", "ASC"], ["id", "ASC"]],
-  });
-  return res.status(200).json({ status: "success", data: plans });
-};
-
 /**
  * Hitung signature_key versi Midtrans dan bandingkan dengan yang dikirim,
  * memakai perbandingan waktu-konstan (anti timing attack).
@@ -109,6 +100,13 @@ const createTransaction = async (req, res) => {
     return res
       .status(404)
       .json({ status: "fail", message: `User dengan id ${targetUserId} tidak ditemukan` });
+  }
+
+  // 2) aturan bisnis: user yang sudah premium tidak perlu bayar lagi.
+  if (user.is_premium) {
+    return res
+      .status(409)
+      .json({ status: "fail", message: "User ini sudah berstatus Premium" });
   }
 
   const plan = plan_id
@@ -265,33 +263,29 @@ const midtransNotification = async (req, res) => {
       .json({ status: "fail", message: `User dengan id ${user_id} tidak ditemukan` });
   }
 
-  // 7) Perpanjang dari masa aktif yang ada. Timestamp transaksi mencegah
-  //    webhook retry menambahkan durasi yang sama lebih dari satu kali.
-  if (transaction.premium_starts_at) {
+  // 7) naikkan premium. Idempoten: dipanggil ulang (retry Midtrans) tetap aman.
+  if (!user.is_premium) {
+    const startsAt = new Date();
+    const plan = await PricingPlan.findByPk(transaction.plan_id);
+    const expiresAt = new Date(startsAt);
+    expiresAt.setDate(expiresAt.getDate() + (plan ? plan.duration_days : 30));
+    await user.update({ is_premium: true });
+    await transaction.update({
+      status: transaction_status,
+      paid_at: startsAt,
+      premium_starts_at: startsAt,
+      premium_expires_at: expiresAt,
+      signature_verified: true,
+      raw_status: body,
+    });
+    console.log(`[MIDTRANS] user ${user.id} -> PREMIUM (${transaction_status}, ${order_id})`);
+  } else {
     await transaction.update({
       status: transaction_status,
       paid_at: transaction.paid_at || new Date(),
       signature_verified: true,
       raw_status: body,
     });
-  } else {
-    const now = new Date();
-    const activeExpiry = user.premium_expires_at && new Date(user.premium_expires_at) > now
-      ? new Date(user.premium_expires_at)
-      : now;
-    const plan = await PricingPlan.findByPk(transaction.plan_id);
-    const expiresAt = new Date(activeExpiry);
-    expiresAt.setDate(expiresAt.getDate() + (plan ? plan.duration_days : 30));
-    await user.update({ is_premium: true, premium_expires_at: expiresAt });
-    await transaction.update({
-      status: transaction_status,
-      paid_at: now,
-      premium_starts_at: activeExpiry,
-      premium_expires_at: expiresAt,
-      signature_verified: true,
-      raw_status: body,
-    });
-    console.log(`[MIDTRANS] user ${user.id} -> PREMIUM hingga ${expiresAt.toISOString()} (${transaction_status}, ${order_id})`);
   }
 
   return res.status(200).json({
@@ -301,4 +295,4 @@ const midtransNotification = async (req, res) => {
   });
 };
 
-module.exports = { createTransaction, midtransNotification, listActivePlans };
+module.exports = { createTransaction, midtransNotification };

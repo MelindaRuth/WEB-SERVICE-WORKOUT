@@ -9,3 +9,11 @@ test("role only accepts user or admin", () => {
   const valid = schemas.adminUserUpdateSchema.validate({ role: "admin", is_premium: true });
   assert.equal(valid.error, undefined);
 });
+
+test("login refresh endpoint accepts cookie-only request", () => {
+  const missing = schemas.authRefreshSchema.validate({});
+  assert.equal(missing.error, undefined);
+
+  const valid = schemas.authRefreshSchema.validate({ refresh_token: "header.payload.signature" });
+  assert.equal(valid.error, undefined);
+});
