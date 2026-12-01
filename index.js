@@ -52,6 +52,7 @@ app.get("/", (req, res) =>
       "/api/v1/workout-logs/:id",
       "/api/v1/workout-logs/statistik",
       "/api/v1/recommendations/generate",
+      "/api/v1/payments/plans",
       "/api/v1/payments/transaction",
       "/api/v1/payments/notification",
       "/api/v1/admin/dashboard",

@@ -206,10 +206,13 @@ const deleteUserAdmin = async (req, res) => {
 };
 
 const restoreUserAdmin = async (req, res) => {
-  const user = await User.findByPk(req.params.id, { paranoid: false });
+  const user = await User.scope(null).findByPk(req.params.id, {
+    paranoid: false,
+    attributes: { exclude: ["password"] },
+  });
   if (!user) return res.status(404).json({ status: "fail", message: "User tidak ditemukan" });
-  if (!user.deleted_at) return res.status(409).json({ status: "fail", message: "User tidak dalam status terhapus" });
-  const deletedAt = user.deleted_at;
+  if (!user.deletedAt) return res.status(409).json({ status: "fail", message: "User tidak dalam status terhapus" });
+  const deletedAt = user.deletedAt;
   await user.restore();
   await audit(req, "restore", "user", user.id, { deleted_at: deletedAt }, null);
   return res.status(200).json({ status: "success", message: "User berhasil dipulihkan", data: user });
@@ -332,6 +335,26 @@ const listUserWorkoutLogsAdmin = async (req, res) => {
   return res.status(200).json({ status: "success", data: logs });
 };
 
+const listAuditLogs = async (req, res) => {
+  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+  const offset = Math.max(Number(req.query.offset) || 0, 0);
+  const { count, rows } = await AdminActionLog.findAndCountAll({
+    attributes: [
+      "id",
+      "admin_id",
+      "action",
+      "entity_type",
+      "entity_id",
+      "ip_address",
+      ["createdAt", "created_at"],
+    ],
+    limit,
+    offset,
+    order: [["createdAt", "DESC"]],
+  });
+  return res.status(200).json({ status: "success", total: count, limit, offset, data: rows });
+};
+
 const generateExerciseImage = async (req, res) => {
   const exercise = await Exercise.findByPk(req.params.id);
   if (!exercise) return res.status(404).json({ status: "fail", message: "Exercise tidak ditemukan" });
@@ -409,5 +432,6 @@ module.exports = {
   deleteExerciseMedia,
   listUserPaymentsAdmin,
   listUserWorkoutLogsAdmin,
+  listAuditLogs,
   generateExerciseImage,
 };

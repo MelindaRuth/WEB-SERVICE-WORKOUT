@@ -103,7 +103,7 @@ Semua konfigurasi dibaca dari variabel lingkungan. **Jangan** commit `.env`
 | `DB_NAME`          | `workout_tracker`         | Nama database (dibuat otomatis oleh migrate/autosync)              |
 | `DB_AUTOSYNC`      | `true`                    | `true` → sync tabel saat startup; `false` → andalkan `npm run migrate` |
 | `GEMINI_API_KEY`   | `AIza...`                 | Kunci API Gemini. **Placeholder** → jalur Premium mengembalikan 502 + fallback |
-| `GEMINI_MODEL`     | `gemini-1.5-flash`        | Model Gemini yang dipakai                                         |
+| `GEMINI_MODEL`     | `gemini-3.8-flash`        | Model Gemini yang dipakai                                         |
 | `GEMINI_IMAGE_MODEL` | `gemini-nano-banana-2.1` | Model Gemini Image untuk membuat gambar exercise di Admin         |
 | `GEMINI_IMAGE_TIMEOUT_MS` | `90000`            | Batas waktu generate gambar (ms)                                   |
 | `GEMINI_TIMEOUT_MS`| `8000`                    | Batas waktu panggilan Gemini (ms). Melewati → 504 + fallback       |
@@ -228,49 +228,33 @@ Premium masih aktif, masa paket baru ditambahkan setelah expiry yang sedang berj
 
 Berkas di folder [`postman/`](./postman):
 
-- `workout-tracker.postman_collection.json` — **54 request** tersusun rapi per folder (00-Info s.d. **06-Payments**), **seluruhnya punya test**.
-- `local.postman_environment.json` — environment dengan `baseUrl`, `MIDTRANS_SERVER_KEY`, & `premiumAmount`.
+- `workout-tracker.postman_collection.json` — collection API berurutan, termasuk alur user/workout, refresh token, dan Admin CRUD.
+- `local.postman_environment.json` — environment lokal (`baseUrl`, akun Admin fixture, serta sakelar untuk integrasi eksternal).
 
 **Cara pakai:** Postman → **Import** → pilih kedua berkas → pilih environment
-*Workout Tracker - Local*. Pastikan server hidup (`npm start`), lalu **Runner**
-(Ikon ▶ "Run collection") untuk menjalankan seluruh rangkaian berurutan.
+*Workout Tracker - Local*. Pastikan MySQL Laragon aktif dan server berjalan
+(`npm run dev`), lalu jalankan **Runner** pada collection. Request menggunakan
+data uji dan membuat beberapa record; collection menghapus record CRUD sementara
+yang dibuatnya, tetapi tidak menghapus seluruh data database.
 
-Collection menyimpan `access_token` dari login valid ke variable `accessToken`
-dan meneruskannya sebagai Bearer token ke request berikutnya. Untuk menguji API
-manual, kirim header `Authorization: Bearer <access_token>` dari response
-`POST /api/v1/users/login`; access token berlaku 15 menit. Browser dan Postman
-menyimpan refresh token di cookie HttpOnly dan memperbaruinya melalui
-`POST /api/v1/users/refresh`; endpoint tidak menerima refresh token di body.
+Environment menggunakan `http://localhost:3000`. Jika akun Admin fixture tidak
+ada di database, sesuaikan `adminEmail` dan `adminPassword` dengan akun lokal.
+Collection menyimpan access token hasil login dan menjalankan refresh melalui
+cookie HttpOnly. Request Admin mewarisi Bearer token tersebut.
 
-Yang diuji otomatis (tab **Tests**):
+Integrasi berbiaya/bergantung pada file **tidak berjalan otomatis**:
 
-- **Code status**: 200, 201, 400, 404, 405, 409, serta 502/504 (jalur fallback Gemini).
-- **`baseUrl` variable**: satu titik konfigurasi untuk seluruh request.
-- **Variable chaining**: ID hasil `POST` (`userId`, `exerciseId`, `premiumExerciseId`,
-  `logId`, dst.) disimpan ke collection variable dan dipakai request berikutnya
-  (mis. `GET /users/:id` → `PUT` → buat log → hapus).
-- **Anti mass-assignment**: registrasi dikirim dengan body berisi `isAdmin:true` &
-  `is_premium:true`; test menegaskan `isAdmin` **tidak** muncul, `is_premium`
-  **dipaksa false**, dan `password` **tidak pernah** dibocorkan di response.
-- **Login (folder 01 - Users)**: `POST /users/login` diuji **200** (akun Admin seed; Bearer token otomatis dipakai pada request lanjutan; response tanpa
-  `password`), **401** password salah, **401** email tidak terdaftar dengan **pesan identik**
-  (tidak membocorkan akun mana yang ada), **400** (email salah format + password kosong), dan
-  `GET /users/login` → **405** sebagai bukti rute `/login` terdaftar sebelum `/:id`.
-- **Kolom pivot**: reading `set`/`repetition` pada `workout_details` (via `detail.get("set")`).
-- **Bukti Butir 3 & 4 (request tambahan)**: `GET /workout-logs/statistik` **RAW vs `?mode=orm`**
-  (test membandingkan angka **identik** — parity dual-implementation), `GET /workout-logs/1`
-  (bukti **N+1**: cukup 1 query SELECT+JOIN, terlihat di log `[SQL]` server), dan `POST /users`
-  ber-**body JSON rusak** → 400 pesan aman (bukti **tidak membocorkan stack/SQL** ke klien).
-- **Webhook Midtrans (folder 06 - Payments)**: skenario **Free → Premium didemokan LOKAL** tanpa menyentuh
-  Midtrans — **Pre-request script (CryptoJS)** menghitung `signature_key = SHA512(order_id + status_code +
-  gross_amount + MIDTRANS_SERVER_KEY)` secara otomatis, jadi notifikasi `settlement` diterima (200) dan user
-  naik premium (terverifikasi via `GET /users/:id`). Uji lain: 400 (tanpa `user_id`), 404 (user tak ada),
-  405 (`GET /transaction`), 403 (signature palsu). Permintaan `transaction` sukses **201** hanya bila
-  `MIDTRANS_SERVER_KEY` diisi kunci sandbox asli; tanpa itu membalas **502** (test menerima keduanya).
+- `runMidtransSandbox=true` hanya untuk membuat transaksi memakai **kunci Sandbox**.
+- `runPaymentWebhook=true` menjalankan simulasi settlement untuk transaksi yang
+  berhasil dibuat. Kunci di Environment Postman harus sama dengan
+  `MIDTRANS_SERVER_KEY` pada `.env`; jangan gunakan kunci Production untuk tes ini.
+- `runImageGeneration=true` memanggil Gemini Image dan memerlukan API key yang valid.
+- `runMediaUpload=true` menjalankan upload; pilih file secara manual pada request
+  di Postman terlebih dahulu.
 
-> Catatan: dengan `GEMINI_API_KEY` berupa placeholder, request Premium sengaja
-> membalas **502** (`UPSTREAM_ERROR`) + `fallback_database` — ini membuktikan
-> service tidak crash saat pihak ketiga gagal.
+Sakelar tersebut default-nya `false`, jadi Runner standar tidak membuat transaksi
+Midtrans atau memanggil Gemini. Pengujian standar tetap mencakup status autentikasi,
+validasi, route Admin, serta penolakan signature webhook yang tidak valid.
 
 ---
 

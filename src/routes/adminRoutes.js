@@ -30,6 +30,7 @@ const {
   restoreUserAdmin,
   listUserPaymentsAdmin,
   listUserWorkoutLogsAdmin,
+  listAuditLogs,
   generateExerciseImage,
 } = require("../controllers/adminController");
 
@@ -159,6 +160,11 @@ router
   .get(listRefreshSessions)
   .post(logoutAllSessions)
   .all(methodNotAllowed("GET", "POST"));
+
+router
+  .route("/audit-logs")
+  .get(listAuditLogs)
+  .all(methodNotAllowed("GET"));
 
 router
   .route("/exercises/:id/generate-image")

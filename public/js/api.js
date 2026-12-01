@@ -133,8 +133,12 @@ const api = {
   /* -------------------------- RECOMMENDATION ----------------------- */
   generate: (body) => request("/recommendations/generate", { body, method: "POST" }),
 
+  /* ------------------------------ PAYMENT -------------------------- */
+  listActivePricingPlans: () => request("/payments/plans"),
+
   /* ------------------------------ ADMIN ---------------------------- */
   adminDashboard: () => request("/admin/dashboard"),
+  adminListAuditLogs: (query) => request("/admin/audit-logs", { query }),
   adminListUsers: (query) => request("/admin/users", { query }),
   adminUpdateUser: (id, body) => request(`/admin/users/${id}`, { method: "PATCH", body }),
   adminDeleteUser: (id) => request(`/admin/users/${id}`, { method: "DELETE" }),

@@ -12,9 +12,15 @@ const { validate, schemas } = require("../middlewares/validation");
 const { requireAuth } = require("../middlewares/auth");
 
 const {
+  listActivePricingPlans,
   createTransaction,
   midtransNotification,
 } = require("../controllers/paymentController");
+
+router
+  .route("/plans")
+  .get(listActivePricingPlans)
+  .all(methodNotAllowed("GET"));
 
 // "/transaction" -> klien minta token Snap untuk mulai membayar.
 router

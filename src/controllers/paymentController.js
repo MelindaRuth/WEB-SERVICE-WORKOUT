@@ -48,6 +48,15 @@ const ORDER_ID_RE = /^PREM-(\d+)-\d+$/;
 // Status yang berarti "uang masuk" dan boleh menaikkan premium.
 const STATUS_LUNAS = ["settlement", "capture"];
 
+const listActivePricingPlans = async (req, res) => {
+  const plans = await PricingPlan.findAll({
+    where: { is_active: true },
+    attributes: ["id", "name", "price", "currency", "duration_days", "features"],
+    order: [["sort_order", "ASC"], ["id", "ASC"]],
+  });
+  return res.status(200).json({ status: "success", data: plans });
+};
+
 /**
  * Hitung signature_key versi Midtrans dan bandingkan dengan yang dikirim,
  * memakai perbandingan waktu-konstan (anti timing attack).
@@ -295,4 +304,4 @@ const midtransNotification = async (req, res) => {
   });
 };
 
-module.exports = { createTransaction, midtransNotification };
+module.exports = { listActivePricingPlans, createTransaction, midtransNotification };
