@@ -134,6 +134,7 @@ CREATE TABLE `exercises` (
   `id`               INT UNSIGNED  NOT NULL AUTO_INCREMENT,
   `nama_latihan`     VARCHAR(100)  NOT NULL,
   `kategori`         ENUM('upper body','lower body','core','cardio','full body') NOT NULL,
+  `mode_latihan`     ENUM('repetition','timed') NOT NULL DEFAULT 'repetition',
   `equipment`        VARCHAR(40)   NOT NULL DEFAULT 'bodyweight',
   `body_part`        VARCHAR(40)   NOT NULL DEFAULT 'full body',
   `kalori_per_menit` DECIMAL(6,2)  NOT NULL,
@@ -185,7 +186,8 @@ CREATE TABLE `workout_logs` (
 
 -- ----------------------------------------------------------------------------
 -- 4. workout_details — TABEL PIVOT N:M (workout_logs <-> exercises) yang punya
---    kolom milik sendiri: set, repetition, durasi_menit, kalori_terbakar.
+--    kolom milik sendiri: set, repetition, durasi_menit, durasi_detik,
+--    kalori_terbakar. durasi_detik menyimpan target detik tiap set.
 --    `set` WAJIB backtick (reserved word MySQL).
 -- ----------------------------------------------------------------------------
 CREATE TABLE `workout_details` (
@@ -195,6 +197,7 @@ CREATE TABLE `workout_details` (
   `set`             INT UNSIGNED  NOT NULL DEFAULT 1,
   `repetition`      INT UNSIGNED  NULL,
   `durasi_menit`    INT UNSIGNED  NULL,
+  `durasi_detik`    INT UNSIGNED  NULL,
   `kalori_terbakar` DECIMAL(6,2)  NOT NULL DEFAULT 0,
   PRIMARY KEY (`id`),
   KEY `wd_workout_log_id_fk_index` (`workout_log_id`),

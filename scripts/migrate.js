@@ -17,6 +17,7 @@
  *   npm run migrate seed     -> hanya seed (tabel harus sudah ada)
  *   npm run migrate filters  -> tambah kolom metadata filter tanpa reset data
  *   npm run migrate phase-a  -> tambah role, equipment, pricing, transaction, audit
+ *   npm run migrate:guided-workout -> tambah mode exercise dan durasi set dalam detik
  */
 require("dotenv").config();
 
@@ -66,6 +67,7 @@ const main = async () => {
           "ALTER TABLE `exercises` ADD COLUMN `equipment` VARCHAR(40) NOT NULL DEFAULT 'bodyweight'"
         );
       }
+
       if (!columnNames.has("body_part")) {
         await koneksi.query(
           "ALTER TABLE `exercises` ADD COLUMN `body_part` VARCHAR(40) NOT NULL DEFAULT 'full body'"
@@ -94,6 +96,27 @@ const main = async () => {
           END
       `);
       console.log("[migrate] Metadata equipment/body_part ditambahkan tanpa reset data.");
+    }
+
+    if (mode === "guided-workout") {
+      const [exerciseColumns] = await koneksi.query("SHOW COLUMNS FROM `exercises`");
+      if (!exerciseColumns.some((column) => column.Field === "mode_latihan")) {
+        await koneksi.query(
+          "ALTER TABLE `exercises` ADD COLUMN `mode_latihan` ENUM('repetition','timed') NOT NULL DEFAULT 'repetition' AFTER `kategori`"
+        );
+      }
+      const [detailColumns] = await koneksi.query("SHOW COLUMNS FROM `workout_details`");
+      if (!detailColumns.some((column) => column.Field === "durasi_detik")) {
+        await koneksi.query(
+          "ALTER TABLE `workout_details` ADD COLUMN `durasi_detik` INT UNSIGNED NULL AFTER `durasi_menit`"
+        );
+      }
+      await koneksi.query(`
+        UPDATE \`exercises\`
+        SET \`mode_latihan\` = 'timed'
+        WHERE LOWER(\`nama_latihan\`) LIKE '%plank%'
+      `);
+      console.log("[migrate] Mode gerakan dan durasi set dalam detik ditambahkan tanpa reset data.");
     }
 
     if (mode === "phase-a") {

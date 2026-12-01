@@ -26,20 +26,33 @@ const state = {
   logs: [], // ringkasan: { id, tanggal, total_kalori, catatan }
   details: {}, // logId -> log lengkap (dengan exercises + kolom pivot)
   exercises: [],
+  exerciseCache: {},
   exerciseFilters: { equipment: "", body_part: "", kategori: "", keyword: "", sort: "nama_latihan", order: "asc" },
   exerciseQueryKey: null,
   exerciseTotal: 0,
   exerciseRequest: 0,
-  exerciseLoadingMore: false,
   history: { from: "", to: "", keyword: "", equipment: "", body_part: "", sort: "tanggal", order: "desc", offset: 0 },
-  draft: { selectedIds: [], previewId: null, custom: false, namaCustom: "", set: 3, rep: 12, unit: "reps", weight: "" },
+  draft: {
+    selectedIds: [],
+    exercisePlans: {},
+    previewId: null,
+    custom: false,
+    namaCustom: "",
+    customPlan: { sets: 3, target: 12, rest: 60 },
+    weight: "",
+  },
   workoutTimer: {
+    active: false,
     phase: "exercise",
-    exerciseSeconds: 45,
-    breakSeconds: 60,
-    remaining: 45,
+    remaining: 30,
     running: false,
+    started: false,
     endsAt: null,
+    currentIndex: 0,
+    currentSet: 1,
+    waiting: false,
+    saving: false,
+    plan: [],
   },
   coach: { durasi: 20, jumlahHari: 4, peralatan: [], customEquipment: "", goal: "", note: "", result: null, error: null },
 };
@@ -94,6 +107,7 @@ const detailLabel = (d) => {
   const pivot = d.WorkoutDetail || d.workout_detail || {};
   const set = num(pivot.set, 1);
   if (pivot.repetition) return `${set} × ${pivot.repetition} reps`;
+  if (pivot.durasi_detik) return `${set} × ${pivot.durasi_detik} detik`;
   if (pivot.durasi_menit) return `${set} × ${pivot.durasi_menit} menit`;
   return `${set} set`;
 };
@@ -507,12 +521,11 @@ async function masukUser(id) {
   // Draft LOG & hasil coach milik akun sebelumnya tidak boleh ikut ke akun baru.
   state.draft = {
     selectedIds: [],
+    exercisePlans: {},
     previewId: null,
     custom: false,
     namaCustom: "",
-    set: 3,
-    rep: 12,
-    unit: "reps",
+    customPlan: { sets: 3, target: 12, rest: 60 },
     weight: "",
   };
   state.coach = {
@@ -860,8 +873,13 @@ function bindDemoModal() {
 
     if (state.draft.selectedIds.includes(id)) {
       state.draft.selectedIds = state.draft.selectedIds.filter((x) => x !== id);
+      delete state.draft.exercisePlans[id];
     } else {
       state.draft.selectedIds = [...state.draft.selectedIds, id];
+      const exercise = state.exerciseCache[id] || state.exercises.find((item) => item.id === id);
+      state.draft.exercisePlans[id] = exercise?.mode_latihan === "timed"
+        ? { sets: 4, target: 30, rest: 60 }
+        : { sets: 3, target: 12, rest: 60 };
       state.draft.previewId = id;
       state.draft.custom = false; // kembalikan katalog agar pilihan terlihat
     }
@@ -875,18 +893,82 @@ let workoutTimerInterval = null;
 
 const durasiTimer = (seconds) => `${pad(Math.floor(seconds / 60))}:${pad(seconds % 60)}`;
 
+const exerciseTimer = () => {
+  const timer = state.workoutTimer;
+  return timer.plan[timer.currentIndex];
+};
+
 function renderWorkoutTimer() {
   const timer = state.workoutTimer;
-  const display = $("#sessionTimerDisplay");
-  if (!display) return;
-  display.textContent = durasiTimer(timer.remaining);
-  $("#sessionTimerPhase").textContent = timer.phase === "exercise" ? "EXERCISE" : "BREAK";
-  $("#sessionTimerStatus").textContent = timer.running ? "SEDANG BERJALAN" : "SIAP";
-  $("#btnTimerStart").textContent = timer.running ? "JEDA" : "MULAI";
-  $("#btnTimerExercise").classList.toggle("active", timer.phase === "exercise");
-  $("#btnTimerBreak").classList.toggle("active", timer.phase === "break");
-  $("#timerExerciseDuration").disabled = timer.running;
-  $("#timerBreakDuration").disabled = timer.running;
+  if (!timer.active) return;
+  const exercise = exerciseTimer();
+  const phase = $("#guidedWorkoutPhase");
+  if (!exercise || !phase) return;
+  const isRest = timer.phase === "break";
+  const isTimed = exercise.mode === "timed";
+  const finalSet = timer.currentSet >= exercise.sets;
+  const lastExercise = timer.currentIndex === timer.plan.length - 1;
+  const stepText = isRest
+    ? finalSet
+      ? lastExercise ? "SESI SELESAI" : `BERIKUTNYA: ${timer.plan[timer.currentIndex + 1].name}`
+      : `SET ${timer.currentSet + 1} / ${exercise.sets}`
+    : `SET ${timer.currentSet} / ${exercise.sets}`;
+
+  $("#guidedWorkoutLabel").textContent = exercise.name;
+  $("#guidedWorkoutPhase").textContent = isRest ? "ISTIRAHAT" : isTimed ? "GERAKAN · TIMER" : "GERAKAN · REPETISI";
+  $("#guidedWorkoutProgress").textContent = `${timer.currentIndex + 1} / ${timer.plan.length} GERAKAN · ${stepText}`;
+  $("#guidedWorkoutDisplay").textContent = isRest
+    ? durasiTimer(timer.remaining)
+    : isTimed
+      ? durasiTimer(timer.running || timer.waiting ? timer.remaining : exercise.target)
+      : `${exercise.target} REP`;
+  $("#guidedWorkoutStatus").textContent = isRest
+    ? timer.running ? "ISTIRAHAT BERJALAN" : timer.waiting ? "ISTIRAHAT SELESAI · LANJUTKAN" : "ISTIRAHAT"
+    : isTimed
+      ? timer.running ? "TIMER BERJALAN" : timer.waiting ? "WAKTU SET SELESAI" : "TEKAN SAAT SIAP"
+      : "SELESAIKAN REPETISI, LALU TANDAI SET";
+
+  const action = $("#btnGuidedAction");
+  action.hidden = isRest || isTimed;
+  action.disabled = timer.running || timer.waiting;
+  action.textContent = "SET SELESAI · MULAI ISTIRAHAT";
+
+  const start = $("#btnGuidedStart");
+  start.hidden = isRest || !isTimed || timer.running || timer.waiting || timer.started;
+  start.textContent = "MULAI TIMER SET";
+
+  const advance = $("#btnGuidedAdvance");
+  advance.hidden = !timer.waiting;
+  advance.disabled = !timer.waiting || timer.saving;
+  advance.textContent = timer.saving ? "MENYIMPAN LOG…" : isRest
+    ? finalSet
+      ? lastExercise ? "SELESAI & SIMPAN LOG" : `LANJUT · ${timer.plan[timer.currentIndex + 1].name}`
+      : `LANJUT KE SET ${timer.currentSet + 1}`
+    : "MULAI ISTIRAHAT";
+  $("#btnGuidedPause").hidden = timer.waiting || !timer.started;
+  $("#btnGuidedPause").textContent = timer.running ? "JEDA" : "LANJUTKAN TIMER";
+  $("#btnGuidedCancel").disabled = timer.saving;
+  $("#btnGuidedClose").disabled = timer.saving;
+}
+
+async function muatDemoLatihanTerpandu() {
+  const exercise = exerciseTimer();
+  const container = $("#guidedWorkoutDemo");
+  if (!exercise || !container) return;
+  const token = `${exercise.id ?? "custom"}-${exercise.name}`;
+  if (container.dataset.exercise === token) return;
+  container.dataset.exercise = token;
+  container.innerHTML = templateDemoLoading();
+  const media = await isiDemo(exercise.name, { besar: true });
+  if (container.dataset.exercise === token && state.workoutTimer.active) container.innerHTML = media;
+}
+
+function bukaWorkoutTerpandu() {
+  const modalElement = $("#guidedWorkoutModal");
+  if (!modalElement) return;
+  bootstrap.Modal.getOrCreateInstance(modalElement, { backdrop: "static", keyboard: false }).show();
+  renderWorkoutTimer();
+  muatDemoLatihanTerpandu();
 }
 
 function hentikanTimerWorkout() {
@@ -901,26 +983,33 @@ function perbaruiTimerWorkout() {
   if (timer.remaining === 0) {
     timer.running = false;
     timer.endsAt = null;
+    timer.waiting = true;
     hentikanTimerWorkout();
-    toast(timer.phase === "exercise" ? "Waktu exercise selesai 💪" : "Waktu break selesai 🔥", "info");
+    toast(timer.phase === "exercise" ? "Waktu set selesai 💪" : "Waktu istirahat selesai 🔥", "info");
   }
   renderWorkoutTimer();
 }
 
-function aturFaseTimer(phase) {
+function mulaiFaseWorkout(phase) {
   const timer = state.workoutTimer;
-  timer.running = false;
-  timer.endsAt = null;
   timer.phase = phase;
-  timer.remaining = phase === "exercise" ? timer.exerciseSeconds : timer.breakSeconds;
+  timer.waiting = false;
+  timer.saving = false;
+  timer.remaining = phase === "exercise" ? exerciseTimer().target : exerciseTimer().rest;
+  timer.running = true;
+  timer.started = true;
+  timer.endsAt = Date.now() + timer.remaining * 1000;
   hentikanTimerWorkout();
+  workoutTimerInterval = setInterval(perbaruiTimerWorkout, 250);
   renderWorkoutTimer();
 }
 
 function mulaiAtauJedaTimer() {
   const timer = state.workoutTimer;
+  if (!timer.active || timer.waiting) return;
   if (timer.running) {
     perbaruiTimerWorkout();
+    if (!timer.running) return;
     timer.running = false;
     timer.endsAt = null;
     hentikanTimerWorkout();
@@ -928,23 +1017,116 @@ function mulaiAtauJedaTimer() {
     return;
   }
 
-  if (timer.remaining <= 0) {
-    timer.remaining = timer.phase === "exercise" ? timer.exerciseSeconds : timer.breakSeconds;
-  }
   timer.running = true;
+  timer.started = true;
   timer.endsAt = Date.now() + timer.remaining * 1000;
   hentikanTimerWorkout();
   workoutTimerInterval = setInterval(perbaruiTimerWorkout, 250);
   renderWorkoutTimer();
 }
 
-function resetTimerWorkout() {
+function mulaiTimerSet() {
   const timer = state.workoutTimer;
+  if (!timer.active || timer.phase !== "exercise" || exerciseTimer().mode !== "timed" || timer.waiting) return;
+  mulaiAtauJedaTimer();
+}
+
+function tandaiSetSelesai(app) {
+  const timer = state.workoutTimer;
+  if (!timer.active || timer.phase !== "exercise" || timer.running || timer.waiting) return;
+  mulaiFaseWorkout("break");
+}
+
+function mulaiLatihanWorkout(app) {
+  const draft = state.draft;
+  const timer = state.workoutTimer;
+  const plan = draft.selectedIds
+    .map((id) => state.exerciseCache[id] || state.exercises.find((exercise) => exercise.id === id))
+    .filter(Boolean)
+    .map((exercise) => {
+      const defaults = exercise.mode_latihan === "timed"
+        ? { sets: 4, target: 30, rest: 60 }
+        : { sets: 3, target: 12, rest: 60 };
+      return {
+        id: exercise.id,
+        name: exercise.nama_latihan,
+        mode: exercise.mode_latihan === "timed" ? "timed" : "repetition",
+        ...defaults,
+        ...(draft.exercisePlans[exercise.id] || {}),
+      };
+    });
+
+  if (draft.custom) {
+    const name = draft.namaCustom.trim();
+    if (name.length < 3) {
+      $("#logError").textContent = "Nama gerakan custom minimal 3 karakter";
+      return;
+    }
+    plan.push({ id: null, name, mode: "repetition", ...draft.customPlan });
+  }
+  if (!plan.length) {
+    $("#logError").textContent = "Pilih gerakan untuk membuat rencana latihan";
+    return;
+  }
+
+  $("#logError").textContent = "";
+  timer.plan = plan;
+  timer.currentIndex = 0;
+  timer.currentSet = 1;
+  timer.active = true;
+  timer.phase = "exercise";
   timer.running = false;
+  timer.started = false;
+  timer.waiting = false;
+  timer.remaining = plan[0].target;
+  renderLog(app);
+  bukaWorkoutTerpandu();
+}
+
+function lanjutWorkout(app) {
+  const timer = state.workoutTimer;
+  if (!timer.active || timer.running || !timer.waiting) return;
+  if (timer.phase === "exercise") {
+    mulaiFaseWorkout("break");
+    return;
+  }
+  const exercise = exerciseTimer();
+  if (timer.currentSet >= exercise.sets && timer.currentIndex === timer.plan.length - 1) {
+    simpanLog(app);
+    return;
+  }
+  timer.waiting = false;
+  timer.running = false;
+  timer.started = false;
   timer.endsAt = null;
-  timer.remaining = timer.phase === "exercise" ? timer.exerciseSeconds : timer.breakSeconds;
-  hentikanTimerWorkout();
+  if (timer.currentSet < exercise.sets) {
+    timer.currentSet += 1;
+  } else if (timer.currentIndex < timer.plan.length - 1) {
+    timer.currentIndex += 1;
+    timer.currentSet = 1;
+    muatDemoLatihanTerpandu();
+  }
+  timer.phase = "exercise";
+  timer.started = false;
+  timer.remaining = exerciseTimer().target;
   renderWorkoutTimer();
+}
+
+function batalkanWorkoutTerpandu() {
+  const timer = state.workoutTimer;
+  timer.active = false;
+  timer.running = false;
+  timer.started = false;
+  timer.waiting = false;
+  timer.saving = false;
+  timer.endsAt = null;
+  timer.plan = [];
+  timer.currentIndex = 0;
+  timer.currentSet = 1;
+  hentikanTimerWorkout();
+  bootstrap.Modal.getInstance($("#guidedWorkoutModal"))?.hide();
+  toast("Sesi dibatalkan. Rencana latihan tetap tersimpan.", "info");
+  renderRoute();
 }
 
 const kunciQueryLatihan = () =>
@@ -956,9 +1138,10 @@ async function renderLog(app) {
   const queryKey = kunciQueryLatihan();
   if (queryKey !== state.exerciseQueryKey) {
     const requestId = ++state.exerciseRequest;
-    const res = await api.listExercises({ limit: 20, offset: 0, ...state.exerciseFilters });
+    const res = await api.listExercises({ limit: 100, offset: 0, ...state.exerciseFilters });
     if (requestId !== state.exerciseRequest) return;
     state.exercises = res.data;
+    res.data.forEach((exercise) => { state.exerciseCache[exercise.id] = exercise; });
     state.exerciseTotal = res.total;
     state.exerciseQueryKey = queryKey;
   }
@@ -969,6 +1152,47 @@ async function renderLog(app) {
     g.exercises = (await Promise.all(g.logs.map((l) => logDetail(l.id)))).flatMap((x) => x.exercises || []);
   }
   const jumlahHariIni = groupsToday.reduce((s, g) => s + g.exercises.length, 0);
+  const selectedExercises = d.selectedIds
+    .map((id) => state.exerciseCache[id] || state.exercises.find((exercise) => exercise.id === id))
+    .filter(Boolean);
+  const selectedCount = selectedExercises.length + (d.custom ? 1 : 0);
+  const planReady = selectedCount > 0 && (!d.custom || d.namaCustom.trim().length >= 3);
+  const planSettings = (exercise) => {
+    const defaults = exercise.mode_latihan === "timed"
+      ? { sets: 4, target: 30, rest: 60 }
+      : { sets: 3, target: 12, rest: 60 };
+    return { ...defaults, ...(d.exercisePlans[exercise.id] || {}) };
+  };
+  const configFields = (key, settings, timed) => `
+    <div class="fit-plan-config">
+      <label>SET<input class="form-control fit-input" data-plan-id="${key}" data-plan-field="sets" type="number" min="1" max="20" value="${settings.sets}"></label>
+      <label>${timed ? "DETIK / SET" : "REPS / SET"}<input class="form-control fit-input" data-plan-id="${key}" data-plan-field="target" type="number" min="1" max="${timed ? 3600 : 600}" value="${settings.target}"></label>
+      <label>ISTIRAHAT (DETIK)<input class="form-control fit-input" data-plan-id="${key}" data-plan-field="rest" type="number" min="1" max="3600" value="${settings.rest}"></label>
+    </div>`;
+  const renderPlanItems = () => {
+    const plannedExercises = d.selectedIds
+      .map((id) => state.exerciseCache[id] || state.exercises.find((exercise) => exercise.id === id))
+      .filter(Boolean);
+    const plannedCount = plannedExercises.length + (d.custom ? 1 : 0);
+    const items = plannedExercises.map((exercise, index) => {
+      const timed = exercise.mode_latihan === "timed";
+      const settings = planSettings(exercise);
+      return `<div class="fit-plan-item">
+        <div class="fit-plan-title"><span class="fit-mono">${index + 1}.</span> <b>${esc(exercise.nama_latihan)}</b>
+          <small class="fit-mono">${timed ? "LATIHAN BERDURASI" : "LATIHAN REPETISI"}</small></div>
+        <div class="fit-plan-controls">${configFields(exercise.id, settings, timed)}
+          <button type="button" class="btn fit-chip" data-remove-plan="${exercise.id}" aria-label="Hapus ${esc(exercise.nama_latihan)} dari rencana">HAPUS</button>
+        </div>
+      </div>`;
+    });
+    if (d.custom) {
+      items.push(`<div class="fit-plan-item">
+        <div class="fit-plan-title"><span class="fit-mono">${plannedCount}.</span> <b>${esc(d.namaCustom.trim() || "Gerakan custom")}</b><small class="fit-mono">LATIHAN REPETISI</small></div>
+        <div class="fit-plan-controls">${configFields("custom", d.customPlan, false)}</div>
+      </div>`);
+    }
+    return items.join("") || `<p class="fit-mono mb-0">Pilih gerakan untuk dimasukkan ke rencana.</p>`;
+  };
 
   app.innerHTML = `
     <section class="fit-hero">
@@ -978,39 +1202,18 @@ async function renderLog(app) {
       </div>
     </section>
 
-    <section class="fit-card fit-session-timer mb-3" aria-label="Timer sesi olahraga">
-      <div class="d-flex align-items-start justify-content-between gap-3">
-        <div>
-          <p class="fit-mono mb-1">TIMER SESI</p>
-          <div class="fit-display fit-timer-display" id="sessionTimerDisplay">${durasiTimer(timer.remaining)}</div>
-          <div class="fit-mono mt-1"><span id="sessionTimerPhase">${timer.phase === "exercise" ? "EXERCISE" : "BREAK"}</span> · <span id="sessionTimerStatus">${timer.running ? "SEDANG BERJALAN" : "SIAP"}</span></div>
-        </div>
-        <div class="d-flex gap-2">
-          <button type="button" class="btn fit-chip ${timer.phase === "exercise" ? "active" : ""}" id="btnTimerExercise">EXERCISE</button>
-          <button type="button" class="btn fit-chip ${timer.phase === "break" ? "active" : ""}" id="btnTimerBreak">BREAK</button>
-        </div>
-      </div>
-      <div class="row g-2 mt-2">
-        <div class="col-6">
-          <label class="fit-mono form-label" for="timerExerciseDuration">DURASI EXERCISE (DETIK)</label>
-          <input type="number" class="form-control fit-input" id="timerExerciseDuration" min="1" max="3600" value="${timer.exerciseSeconds}" ${timer.running ? "disabled" : ""} />
-        </div>
-        <div class="col-6">
-          <label class="fit-mono form-label" for="timerBreakDuration">DURASI BREAK (DETIK)</label>
-          <input type="number" class="form-control fit-input" id="timerBreakDuration" min="1" max="3600" value="${timer.breakSeconds}" ${timer.running ? "disabled" : ""} />
-        </div>
-      </div>
-      <div class="d-flex gap-2 mt-3">
-        <button type="button" class="btn fit-btn-primary flex-fill" id="btnTimerStart">${timer.running ? "JEDA" : "MULAI"}</button>
-        <button type="button" class="btn fit-btn-ghost" id="btnTimerReset">RESET</button>
-      </div>
-    </section>
+    ${timer.active ? `<section class="fit-card fit-session-timer mb-3" aria-label="Latihan terpandu aktif">
+      <p class="fit-mono mb-2">SESI TERPANDU BERLANGSUNG</p>
+      <button type="button" class="btn fit-btn-primary" id="btnReopenGuidedWorkout">BUKA PANDUAN LATIHAN</button>
+      <button type="button" class="btn fit-chip ms-2" id="btnCancelGuidedWorkout">BATALKAN SESI</button>
+    </section>` : ""}
 
     <div class="fit-card">
+      <div id="workoutSetup" ${timer.active ? "hidden" : ""}>
       <div class="d-flex align-items-center justify-content-between mb-3">
         <h2 class="fit-display mb-0" style="font-size:1rem">ADD EXERCISE</h2>
         <div class="d-flex align-items-center gap-2">
-          <span class="fit-badge-lime ${d.selectedIds.length ? "" : "d-none"}" id="pickCount">${d.selectedIds.length} picked</span>
+          <span class="fit-badge-lime ${selectedCount ? "" : "d-none"}" id="pickCount">${selectedCount} picked</span>
           <button class="btn fit-chip ${d.custom ? "active" : ""}" id="btnCustom">CUSTOM</button>
         </div>
       </div>
@@ -1075,7 +1278,7 @@ async function renderLog(app) {
                          data-id="${e.id}" role="button" tabindex="${terkunci ? -1 : 0}"
                          aria-pressed="${terpilih}" ${terkunci ? "aria-disabled='true' title='Khusus premium'" : ""}>
                       <span class="ex-emoji">${terkunci ? "🔒" : exEmoji(e.nama_latihan)}</span>
-                      <span>${esc(e.nama_latihan)}<small class="fit-mono d-block">${esc(labelEquipment(e.equipment))} · ${esc(labelBodyPart(e.body_part))}</small></span>
+                      <span>${esc(e.nama_latihan)}<small class="fit-mono d-block">${e.mode_latihan === "timed" ? "TIMER" : "REPETISI"} · ${esc(labelEquipment(e.equipment))} · ${esc(labelBodyPart(e.body_part))}</small></span>
                       ${
                         terkunci
                           ? ""
@@ -1089,11 +1292,6 @@ async function renderLog(app) {
       ${state.exercises.length > 10 && !d.custom ? `<p class="fit-mono mb-2" style="font-size:.62rem;opacity:.7">Gulir daftar gerakan untuk melihat pilihan lainnya.</p>` : ""}
       <div class="d-flex align-items-center justify-content-between gap-2 mb-3">
         <span class="fit-mono" id="exerciseResultCount">${state.exercises.length} dari ${state.exerciseTotal} gerakan</span>
-        ${
-          state.exercises.length < state.exerciseTotal
-            ? `<button type="button" class="btn fit-chip" id="btnLoadMoreExercises" ${state.exerciseLoadingMore ? "disabled" : ""}>${state.exerciseLoadingMore ? "MEMUAT…" : "LIHAT LEBIH BANYAK"}</button>`
-            : ""
-        }
       </div>
       </div>
 
@@ -1105,24 +1303,15 @@ async function renderLog(app) {
         </p>
       </div>
 
-      <div class="fit-demo" id="demoPanel">${templateDemoPanel()}</div>
+      <section class="fit-workout-plan mb-3" aria-label="Rencana gerakan terpilih">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <h3 class="fit-mono mb-0">RENCANA LATIHAN</h3>
+          <span class="fit-mono" id="workoutPlanCount">${selectedCount} gerakan</span>
+        </div>
+        <div id="workoutPlanItems">${renderPlanItems()}</div>
+      </section>
 
-      <div class="row g-2">
-        <div class="col-6">
-          <div class="fit-mono form-label">SETS</div>
-          <input type="number" class="form-control fit-input" id="inSet" min="1" max="20" value="${d.set}" />
-        </div>
-        <div class="col-6">
-          <div class="d-flex justify-content-between align-items-center">
-            <div class="fit-mono form-label">${d.unit === "reps" ? "REPS" : "MENIT"}</div>
-            <div class="d-flex gap-1">
-              <button class="btn fit-chip py-0 px-2 ${d.unit === "reps" ? "active" : ""}" data-unit="reps">REPS</button>
-              <button class="btn fit-chip py-0 px-2 ${d.unit === "durasi" ? "active" : ""}" data-unit="durasi">MIN</button>
-            </div>
-          </div>
-          <input type="number" class="form-control fit-input" id="inRep" min="1" max="600" value="${d.rep}" />
-        </div>
-      </div>
+      <div class="fit-demo" id="demoPanel">${templateDemoPanel()}</div>
 
       <div class="row g-2 mt-1">
         <div class="col-6">
@@ -1132,8 +1321,10 @@ async function renderLog(app) {
         </div>
       </div>
 
-      <button class="btn fit-btn-primary mt-3" id="btnLog" type="button">+ LOG EXERCISE</button>
+      <button class="btn fit-btn-primary mt-3" id="btnWorkoutStart" type="button" ${planReady ? "" : "disabled"}>MULAI LATIHAN · ${selectedCount}</button>
       <div class="text-danger small mt-2" id="logError"></div>
+      </div>
+      ${timer.active ? `<p class="fit-mono mb-0">Selesaikan semua gerakan untuk menyimpan sesi ke log.</p>` : ""}
     </div>
 
     <div class="d-flex align-items-center justify-content-between mt-4 mb-2">
@@ -1164,6 +1355,7 @@ async function renderLog(app) {
 
   /* ------------------------------ wiring ------------------------------ */
   $("#btnCustom").addEventListener("click", () => {
+    if (timer.active) return;
     state.draft.custom = !state.draft.custom;
     renderLog(app);
   });
@@ -1194,27 +1386,6 @@ async function renderLog(app) {
     clearTimeout(pencarianTimer);
     pencarianTimer = setTimeout(() => renderLog(app), 250);
   });
-  $("#btnLoadMoreExercises")?.addEventListener("click", async () => {
-    state.exerciseLoadingMore = true;
-    try {
-      const requestKey = kunciQueryLatihan();
-      const res = await api.listExercises({
-        limit: 20,
-        offset: state.exercises.length,
-        ...state.exerciseFilters,
-      });
-      if (requestKey === kunciQueryLatihan()) {
-        state.exercises = [...state.exercises, ...res.data];
-        state.exerciseTotal = res.total;
-      }
-    } catch (err) {
-      toast(err.message || "Gagal memuat gerakan", "danger");
-    } finally {
-      state.exerciseLoadingMore = false;
-      if ($("#exercisePicker")) await renderLog(app);
-    }
-  });
-
   // Kartu gerakan: klik ▶ = lihat contoh, klik badan kartu = pilih/deselect.
   $("#exercisePicker")?.addEventListener("click", (e) => {
     // Tombol ▶ kecil: buka modal contoh gerakan, bukan memilih latihan.
@@ -1227,12 +1398,18 @@ async function renderLog(app) {
     }
 
     const btn = e.target.closest("[data-id]");
-    if (!btn || btn.classList.contains("is-locked")) return;
+    if (!btn || timer.active || btn.classList.contains("is-locked")) return;
     const id = Number(btn.dataset.id);
     // Multi-select: satu sesi bisa berisi beberapa gerakan sekaligus.
-    state.draft.selectedIds = state.draft.selectedIds.includes(id)
-      ? state.draft.selectedIds.filter((x) => x !== id)
-      : [...state.draft.selectedIds, id];
+    if (state.draft.selectedIds.includes(id)) {
+      state.draft.selectedIds = state.draft.selectedIds.filter((x) => x !== id);
+      delete state.draft.exercisePlans[id];
+    } else {
+      state.draft.selectedIds = [...state.draft.selectedIds, id];
+      state.draft.exercisePlans[id] = state.exercises.find((exercise) => exercise.id === id)?.mode_latihan === "timed"
+        ? { sets: 4, target: 30, rest: 60 }
+        : { sets: 3, target: 12, rest: 60 };
+    }
     state.draft.previewId = id;
     btn.classList.toggle("active");
     btn.setAttribute("aria-pressed", String(btn.classList.contains("active")));
@@ -1244,7 +1421,7 @@ async function renderLog(app) {
   $("#exercisePicker")?.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" && e.key !== " ") return;
     const btn = e.target.closest("[data-id]");
-    if (!btn || btn.classList.contains("is-locked")) return;
+    if (!btn || timer.active || btn.classList.contains("is-locked")) return;
     e.preventDefault();
     btn.click();
   });
@@ -1265,54 +1442,84 @@ async function renderLog(app) {
   const perbaruiJumlahPilih = () => {
     const badge = $("#pickCount");
     if (!badge) return;
-    const n = state.draft.selectedIds.length;
+    const n = state.draft.selectedIds.length + (state.draft.custom ? 1 : 0);
     badge.textContent = `${n} picked`;
     badge.classList.toggle("d-none", n === 0);
-    $("#btnLog").textContent = n > 1 ? `+ LOG ${n} EXERCISES` : "+ LOG EXERCISE";
+    $("#workoutPlanCount").textContent = `${n} gerakan`;
+    $("#btnWorkoutStart").textContent = `MULAI LATIHAN · ${n}`;
+    $("#workoutPlanItems").innerHTML = renderPlanItems();
+    $("#btnWorkoutStart").disabled = n === 0 || (state.draft.custom && state.draft.namaCustom.trim().length < 3);
   };
+
+  $("#workoutSetup").addEventListener("click", (e) => {
+    const removeButton = e.target.closest("[data-remove-plan]");
+    if (!removeButton) return;
+    const id = Number(removeButton.dataset.removePlan);
+    state.draft.selectedIds = state.draft.selectedIds.filter((itemId) => itemId !== id);
+    delete state.draft.exercisePlans[id];
+    const card = $(`[data-id="${id}"]`, $("#exercisePicker"));
+    card?.classList.remove("active");
+    card?.setAttribute("aria-pressed", "false");
+    if (state.draft.previewId === id) state.draft.previewId = state.draft.selectedIds[state.draft.selectedIds.length - 1] || null;
+    perbaruiJumlahPilih();
+    perbaruiDemoPanel();
+  });
+
+  $("#workoutSetup").addEventListener("input", (e) => {
+    const input = e.target;
+    if (!input.matches("[data-plan-field]")) return;
+    const key = input.dataset.planId;
+    const plan = key === "custom"
+      ? state.draft.customPlan
+      : (state.draft.exercisePlans[key] ||= { sets: 3, target: 12, rest: 60 });
+    plan[input.dataset.planField] = Number(input.value);
+  });
+
+  $("#workoutSetup").addEventListener("change", (e) => {
+    const input = e.target;
+    if (!input.matches("[data-plan-field]")) return;
+    const value = Number(input.value);
+    const mode = input.dataset.planId === "custom" ? "repetition" : state.exerciseCache[input.dataset.planId]?.mode_latihan;
+    const max = input.dataset.planField === "sets" ? 20
+      : input.dataset.planField === "target" ? mode === "timed" ? 3600 : 600
+        : 3600;
+    if (!Number.isInteger(value) || value < 1 || value > max) {
+      input.value = Math.max(1, Math.min(max, Number.isInteger(value) ? value : 1));
+      const key = input.dataset.planId;
+      const plan = key === "custom" ? state.draft.customPlan : state.draft.exercisePlans[key];
+      plan[input.dataset.planField] = Number(input.value);
+      toast(`Nilai harus 1–${max}`, "danger");
+      return;
+    }
+    const key = input.dataset.planId;
+    const plan = key === "custom" ? state.draft.customPlan : state.draft.exercisePlans[key];
+    plan[input.dataset.planField] = value;
+  });
 
   $("#customName")?.addEventListener("input", (e) => {
     state.draft.namaCustom = e.target.value;
+    perbaruiJumlahPilih();
     perbaruiDemoPanel(); // pratinjau ikut nama yang sedang diketik
   });
 
-  $$("[data-unit]").forEach((b) =>
-    b.addEventListener("click", () => {
-      state.draft.unit = b.dataset.unit;
-      state.draft.rep = b.dataset.unit === "reps" ? 12 : 5;
-      renderLog(app);
-    })
-  );
-
-  $("#inSet").addEventListener("input", (e) => (state.draft.set = num(e.target.value, 1)));
-  $("#inRep").addEventListener("input", (e) => (state.draft.rep = num(e.target.value, 1)));
   $("#inWeight").addEventListener("input", (e) => (state.draft.weight = e.target.value));
 
-  $("#btnLog").addEventListener("click", () => simpanLog(app));
-  $("#btnTimerExercise").addEventListener("click", () => aturFaseTimer("exercise"));
-  $("#btnTimerBreak").addEventListener("click", () => aturFaseTimer("break"));
-  $("#btnTimerStart").addEventListener("click", mulaiAtauJedaTimer);
-  $("#btnTimerReset").addEventListener("click", resetTimerWorkout);
-  $("#timerExerciseDuration").addEventListener("change", (e) => {
-    const value = Number(e.target.value);
-    if (!Number.isInteger(value) || value < 1 || value > 3600) {
-      e.target.value = state.workoutTimer.exerciseSeconds;
-      toast("Durasi exercise harus 1–3600 detik", "danger");
-      return;
-    }
-    state.workoutTimer.exerciseSeconds = value;
-    if (state.workoutTimer.phase === "exercise") resetTimerWorkout();
+  $("#btnWorkoutStart").addEventListener("click", () => {
+    const planInputs = $$("[data-plan-field]", $("#workoutSetup"));
+    if (planInputs.some((input) => !input.reportValidity())) return;
+    mulaiLatihanWorkout(app);
   });
-  $("#timerBreakDuration").addEventListener("change", (e) => {
-    const value = Number(e.target.value);
-    if (!Number.isInteger(value) || value < 1 || value > 3600) {
-      e.target.value = state.workoutTimer.breakSeconds;
-      toast("Durasi break harus 1–3600 detik", "danger");
-      return;
-    }
-    state.workoutTimer.breakSeconds = value;
-    if (state.workoutTimer.phase === "break") resetTimerWorkout();
-  });
+  $("#btnReopenGuidedWorkout")?.addEventListener("click", bukaWorkoutTerpandu);
+  const guidedModal = $("#guidedWorkoutModal");
+  if (guidedModal && !guidedModal.dataset.eventsBound) {
+    $("#btnGuidedStart").addEventListener("click", mulaiTimerSet);
+    $("#btnGuidedAction").addEventListener("click", () => tandaiSetSelesai(app));
+    $("#btnGuidedPause").addEventListener("click", mulaiAtauJedaTimer);
+    $("#btnGuidedAdvance").addEventListener("click", () => lanjutWorkout(app));
+    $("#btnGuidedCancel").addEventListener("click", batalkanWorkoutTerpandu);
+    $("#btnGuidedClose").addEventListener("click", batalkanWorkoutTerpandu);
+    guidedModal.dataset.eventsBound = "true";
+  }
   perbaruiJumlahPilih(); // pulihkan badge & label tombol setelah render ulang
   perbaruiDemoPanel(); // isi rak contoh gerakan (probe file GIF/MP4)
 }
@@ -1320,53 +1527,57 @@ async function renderLog(app) {
 async function simpanLog(app) {
   const d = state.draft;
   const errBox = $("#logError");
-  errBox.textContent = "";
+  if (errBox) errBox.textContent = "";
 
-  const btn = $("#btnLog");
-  btn.disabled = true;
-  btn.textContent = "MENYIMPAN…";
-
+  const timer = state.workoutTimer;
+  if (timer.saving) return;
+  timer.saving = true;
+  renderWorkoutTimer();
   try {
-    // Kumpulan id gerakan: dari grid (bisa lebih dari satu) + dari mode CUSTOM.
-    const ids = [...state.draft.selectedIds];
-
-    if (d.custom) {
-      const nama = d.namaCustom.trim();
-      if (nama.length < 3) throw new Error("Field nama_latihan minimal 3 karakter");
-      ids.push(await pastikanExercise(nama));
-    }
-
-    const unik = [...new Set(ids)];
-    if (!unik.length) throw new Error("Pilih gerakan dulu, atau aktifkan mode CUSTOM");
-
-    const volume = { set: Math.max(1, d.set) };
-    if (d.unit === "reps") volume.repetition = Math.max(1, d.rep);
-    else volume.durasi_menit = Math.max(1, d.rep);
+    const plan = state.workoutTimer.plan;
+    if (!plan.length) throw new Error("Rencana latihan kosong");
+    const custom = plan.find((exercise) => !exercise.id);
+    if (custom) custom.id = await pastikanExercise(custom.name);
 
     const body = {
       user_id: state.user.id,
       tanggal: todayISO(),
-      // SATU POST = SATU SESI berisi semua gerakan yang dipilih (relasi N:M
-      // workout_logs <-> exercises lewat pivot workout_details).
-      details: unik.map((exercise_id) => ({ exercise_id, ...volume })),
+      details: plan.map((exercise) => ({
+        exercise_id: exercise.id,
+        set: exercise.sets,
+        ...(exercise.mode === "timed"
+          ? { durasi_detik: exercise.target }
+          : { repetition: exercise.target }),
+      })),
     };
-    // Kolom `weight` tidak ada di skema service, jadi beban dicatat di `catatan`
-    // (satu-satunya field bebas yang disediakan backend untuk keterangan sesi).
     if (d.weight) body.catatan = `@ ${d.weight}kg`;
 
     await api.createLog(body);
     state.draft.selectedIds = [];
+    state.draft.exercisePlans = {};
+    state.draft.custom = false;
+    state.draft.namaCustom = "";
+    state.draft.customPlan = { sets: 3, target: 12, rest: 60 };
+    timer.active = false;
+    timer.running = false;
+    timer.started = false;
+    timer.waiting = false;
+    timer.saving = false;
+    timer.endsAt = null;
+    timer.currentIndex = 0;
+    timer.currentSet = 1;
+    timer.remaining = 30;
+    timer.plan = [];
+    hentikanTimerWorkout();
+    bootstrap.Modal.getInstance($("#guidedWorkoutModal"))?.hide();
     await refreshLogs();
-    toast(`${unik.length} gerakan tercatat 🔥`);
+    toast(`${plan.length} gerakan tercatat 🔥`);
     await renderLog(app);
   } catch (err) {
-    errBox.textContent = err.message || "Gagal menyimpan log";
+    timer.saving = false;
+    renderWorkoutTimer();
+    if (errBox) errBox.textContent = err.message || "Gagal menyimpan log";
     toast(err.message || "Gagal menyimpan log", "danger");
-  } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = "+ LOG EXERCISE";
-    }
   }
 }
 
@@ -1936,7 +2147,7 @@ async function renderAdminExercises(panel) {
     </form>
     <div class="fit-card fit-admin-table-wrap">
       ${res.data.map((e) => `<div class="fit-admin-row">
-        <div><b>${esc(e.nama_latihan)}</b><div class="fit-mono">${esc(e.kategori)} · ${esc(e.equipment)} · ${esc(e.body_part)} · ${num(e.kalori_per_menit)} kcal/m</div></div>
+        <div><b>${esc(e.nama_latihan)}</b><div class="fit-mono">${esc(e.kategori)} · ${esc(e.mode_latihan === "timed" ? "berdurasi" : "repetisi")} · ${esc(e.equipment)} · ${esc(e.body_part)} · ${num(e.kalori_per_menit)} kcal/m</div></div>
         <div class="d-flex gap-2">
           <button class="btn fit-chip" data-media-exercise="${e.id}">MEDIA</button>
           <button class="btn fit-chip" data-generate-image="${e.id}">BUAT GAMBAR</button>
@@ -1983,6 +2194,7 @@ function openExerciseModal(existing = null) {
     fields: [
       { name: "nama_latihan", label: "NAMA LATIHAN", value: existing?.nama_latihan, required: true, maxlength: 100 },
       { name: "kategori", label: "KATEGORI", type: "select", value: existing?.kategori || "full body", required: true, options: [["upper body", "Upper body"], ["lower body", "Lower body"], ["core", "Core"], ["cardio", "Cardio"], ["full body", "Full body"]] },
+      { name: "mode_latihan", label: "TIPE PANDUAN", type: "select", value: existing?.mode_latihan || "repetition", required: true, options: [["repetition", "Repetisi"], ["timed", "Berdurasi (timer)"]] },
       { name: "equipment", label: "EQUIPMENT (slug)", value: existing?.equipment || "bodyweight", required: true, maxlength: 60 },
       { name: "body_part", label: "BAGIAN TUBUH", value: existing?.body_part || "full body", required: true, maxlength: 40 },
       { name: "kalori_per_menit", label: "KALORI PER MENIT (estimasi)", type: "number", value: existing?.kalori_per_menit ?? 5, min: 0.1, max: 50, step: 0.1, required: true },

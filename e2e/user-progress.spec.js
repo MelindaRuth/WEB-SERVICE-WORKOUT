@@ -75,6 +75,7 @@ test("user sees weekly activity estimate and can sort history by duration", asyn
 });
 
 test("workout history renders exercise details in batches of five while scrolling", async ({ page }) => {
+  let workoutPayload;
   const exercises = Array.from({ length: 12 }, (_, index) => ({
     id: index + 1,
     nama_latihan: `Exercise ${index + 1}`,
@@ -118,11 +119,12 @@ test("workout history renders exercise details in batches of five while scrollin
     await route.fulfill({ contentType: "application/json", body: JSON.stringify({ status: "success", data: [] }) });
   });
   await page.route("**/api/v1/exercises**", async (route) => {
-    const data = Array.from({ length: 20 }, (_, index) => ({
+    const data = Array.from({ length: 28 }, (_, index) => ({
       id: index + 1,
       nama_latihan: `Exercise ${index + 1}`,
       equipment: "bodyweight",
       body_part: "full body",
+      mode_latihan: index === 1 ? "timed" : "repetition",
       is_premium_only: false,
     }));
     await route.fulfill({
@@ -158,6 +160,17 @@ test("workout history renders exercise details in batches of five while scrollin
       }),
     });
   });
+  await page.route("**/api/v1/workout-logs", async (route) => {
+    if (route.request().method() === "POST") {
+      workoutPayload = route.request().postDataJSON();
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ status: "success", data: { id: 700 } }),
+      });
+      return;
+    }
+    await route.continue();
+  });
 
   await page.goto("/app");
   await page.getByPlaceholder("email@contoh.com").fill("demo@fitai.local");
@@ -179,6 +192,8 @@ test("workout history renders exercise details in batches of five while scrollin
   await page.goto("/app#/log");
   await expect(page.getByRole("heading", { name: "ADD EXERCISE" })).toBeVisible();
   const exercisePicker = page.locator("#exercisePicker");
+  await expect(exercisePicker.locator(".fit-ex-btn")).toHaveCount(28);
+  await expect(page.getByRole("button", { name: "LIHAT LEBIH BANYAK" })).toHaveCount(0);
   const initialPicker = await exercisePicker.evaluate((element) => {
     const bounds = element.getBoundingClientRect();
     const visibleCards = [...element.querySelectorAll(".fit-ex-btn")].filter((card) => {
@@ -189,11 +204,58 @@ test("workout history renders exercise details in batches of five while scrollin
   });
   expect(initialPicker.visibleCount).toBe(10);
   expect(initialPicker.scrollHeight).toBeGreaterThan(initialPicker.clientHeight);
-  await exercisePicker.evaluate((element) => { element.scrollTop = element.scrollHeight; });
-  const eleventhCard = exercisePicker.locator('[data-id="11"]');
-  await expect.poll(() => eleventhCard.evaluate((card) => {
-    const cardBounds = card.getBoundingClientRect();
-    const pickerBounds = card.parentElement.getBoundingClientRect();
-    return cardBounds.top >= pickerBounds.top && cardBounds.bottom <= pickerBounds.bottom;
-  })).toBe(true);
+  const scrolledPicker = await exercisePicker.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+    return { scrollTop: element.scrollTop, clientHeight: element.clientHeight, scrollHeight: element.scrollHeight };
+  });
+  expect(scrolledPicker.scrollTop).toBeGreaterThan(0);
+  expect(scrolledPicker.scrollTop + scrolledPicker.clientHeight).toBeGreaterThanOrEqual(scrolledPicker.scrollHeight - 1);
+  await exercisePicker.evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  const firstExercise = exercisePicker.locator('[data-id="1"]');
+  await firstExercise.scrollIntoViewIfNeeded();
+  await firstExercise.click();
+  await expect(firstExercise).toHaveAttribute("aria-pressed", "true");
+  const secondExercise = exercisePicker.locator('[data-id="2"]');
+  await secondExercise.scrollIntoViewIfNeeded();
+  await secondExercise.click();
+  await expect(page.locator(".fit-plan-item")).toHaveCount(2);
+  await expect(page.locator('[data-plan-id="1"][data-plan-field="sets"]')).toHaveValue("3");
+  await expect(page.locator('[data-plan-id="1"][data-plan-field="target"]')).toHaveValue("12");
+  await expect(page.locator('[data-plan-id="2"][data-plan-field="sets"]')).toHaveValue("4");
+  await expect(page.locator('[data-plan-id="2"][data-plan-field="target"]')).toHaveValue("30");
+  await page.locator('[data-plan-id="1"][data-plan-field="sets"]').fill("1");
+  await page.locator('[data-plan-id="1"][data-plan-field="rest"]').fill("1");
+  await page.locator('[data-plan-id="2"][data-plan-field="sets"]').fill("1");
+  await page.locator('[data-plan-id="2"][data-plan-field="target"]').fill("1");
+  await page.locator('[data-plan-id="2"][data-plan-field="rest"]').fill("1");
+  await page.getByRole("button", { name: "MULAI LATIHAN · 2" }).click();
+
+  await expect(page.locator("#guidedWorkoutModal")).toHaveClass(/show/);
+  await expect(page.locator("#guidedWorkoutLabel")).toHaveText("Exercise 1");
+  await expect(page.locator("#guidedWorkoutPhase")).toHaveText("GERAKAN · REPETISI");
+  await page.locator("#btnGuidedAction").click();
+  await expect(page.locator("#guidedWorkoutPhase")).toHaveText("ISTIRAHAT");
+  await expect(page.locator("#btnGuidedAdvance")).toBeEnabled({ timeout: 3000 });
+  await expect(page.locator("#btnGuidedAdvance")).toHaveText("LANJUT · Exercise 2");
+  await page.locator("#btnGuidedAdvance").click();
+  await expect(page.locator("#guidedWorkoutLabel")).toHaveText("Exercise 2");
+  await expect(page.locator("#guidedWorkoutStatus")).toHaveText("TEKAN SAAT SIAP");
+  await expect(page.locator("#btnGuidedStart")).toBeVisible();
+  await page.waitForTimeout(1100);
+  await expect(page.locator("#guidedWorkoutStatus")).toHaveText("TEKAN SAAT SIAP");
+  await page.locator("#btnGuidedStart").click();
+  await expect(page.locator("#guidedWorkoutStatus")).toHaveText("WAKTU SET SELESAI", { timeout: 3000 });
+  await page.locator("#btnGuidedAdvance").click();
+  await expect(page.locator("#guidedWorkoutPhase")).toHaveText("ISTIRAHAT");
+  await expect(page.locator("#btnGuidedAdvance")).toBeEnabled({ timeout: 3000 });
+  await expect(page.locator("#btnGuidedAdvance")).toHaveText("SELESAI & SIMPAN LOG");
+  await page.locator("#btnGuidedAdvance").click();
+  await expect.poll(() => workoutPayload?.details?.length).toBe(2);
+  expect(workoutPayload.details.map((detail) => detail.exercise_id)).toEqual([1, 2]);
+  expect(workoutPayload.details).toEqual([
+    { exercise_id: 1, set: 1, repetition: 12 },
+    { exercise_id: 2, set: 1, durasi_detik: 1 },
+  ]);
 });

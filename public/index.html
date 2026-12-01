@@ -171,6 +171,33 @@
       </div>
     </div>
 
+    <div class="modal fade" id="guidedWorkoutModal" tabindex="-1" aria-hidden="true" aria-labelledby="guidedWorkoutLabel">
+      <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
+        <div class="modal-content fit-card">
+          <div class="modal-header border-0 pb-1">
+            <div class="overflow-hidden">
+              <p class="fit-mono mb-1">PANDUAN LATIHAN · SET <span id="guidedWorkoutProgress"></span></p>
+              <h5 class="modal-title fit-display text-truncate" id="guidedWorkoutLabel">—</h5>
+            </div>
+            <button type="button" class="btn-close btn-close-white" id="btnGuidedClose" aria-label="Batalkan sesi"></button>
+          </div>
+          <div class="modal-body pt-2">
+            <div class="fit-guided-demo mb-3" id="guidedWorkoutDemo"></div>
+            <p class="fit-mono mb-1" id="guidedWorkoutPhase">GERAKAN</p>
+            <div class="fit-display fit-timer-display" id="guidedWorkoutDisplay">00:30</div>
+            <p class="fit-mono text-center mt-2 mb-3" id="guidedWorkoutStatus">TEKAN SAAT SIAP</p>
+            <div class="d-flex flex-wrap justify-content-center gap-2">
+              <button type="button" class="btn fit-chip" id="btnGuidedPause" hidden>JEDA</button>
+              <button type="button" class="btn fit-btn-primary" id="btnGuidedStart" hidden>MULAI TIMER SET</button>
+              <button type="button" class="btn fit-btn-primary" id="btnGuidedAction" hidden>SET SELESAI</button>
+              <button type="button" class="btn fit-btn-primary" id="btnGuidedAdvance" hidden>LANJUT</button>
+              <button type="button" class="btn fit-chip" id="btnGuidedCancel">BATALKAN SESI</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- ========================= MODAL ADMIN ========================= -->
     <div class="modal fade" id="modalAdminForm" tabindex="-1" aria-hidden="true" aria-labelledby="modalAdminFormLabel">
       <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">

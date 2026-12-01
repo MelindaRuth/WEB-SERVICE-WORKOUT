@@ -80,10 +80,13 @@ mengelola skema murni lewat `sql/schema.sql`.
 | `npm run migrate schema` | Hanya rebuild tabel (tanpa seed)                       |
 | `npm run seed`       | Hanya isi ulang data awal (tabel harus sudah ada)          |
 | `npm run migrate:filters` | Tambah metadata equipment/body part ke DB lama tanpa reset |
+| `npm run migrate:guided-workout` | Tambah klasifikasi mode exercise dan durasi set presisi tanpa reset |
 
 > `npm run migrate` membangun ulang tabel dan menghapus data lama. Untuk database
-> proyek yang sudah berisi data, jalankan `npm run migrate:filters` agar hanya
-> menambahkan kolom filter yang belum ada.
+> proyek yang sudah berisi data, jalankan migrasi yang sesuai tanpa reset; sebelum
+> memakai sesi terpandu, jalankan `npm run migrate:guided-workout`.
+> Klasifikasi gerakan yang sudah ada dapat disetel dari Admin → Exercises:
+> pilih **Repetisi** atau **Berdurasi (timer)**. Gerakan baru default ke repetisi.
 
 ---
 

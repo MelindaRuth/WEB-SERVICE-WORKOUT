@@ -96,32 +96,36 @@ VALUES
 -- ---- exercises -------------------------------------------------------------
 --   Katalog demo mencakup latihan umum, mesin, cardio, serta gerakan premium-only.
 INSERT INTO `exercises`
-  (`id`, `nama_latihan`, `kategori`, `equipment`, `body_part`, `kalori_per_menit`, `is_premium_only`, `created_at`, `updated_at`)
+  (`id`, `nama_latihan`, `kategori`, `mode_latihan`, `equipment`, `body_part`, `kalori_per_menit`, `is_premium_only`, `created_at`, `updated_at`)
 VALUES
-  (1, 'Push Up',        'upper body', 'bodyweight', 'chest',      7.00,  0, NOW(), NOW()),
-  (2, 'Squat',          'lower body', 'bodyweight', 'legs',       8.00,  0, NOW(), NOW()),
-  (3, 'Plank',          'core',       'bodyweight', 'core',       5.00,  0, NOW(), NOW()),
-  (4, 'Lari Santai',    'cardio',     'bodyweight', 'cardio',    10.00,  0, NOW(), NOW()),
-  (5, 'Burpee',         'full body',  'bodyweight', 'full body', 12.00,  0, NOW(), NOW()),
-  (6, 'Muscle Up Ring', 'upper body', 'rings',      'back',      11.00,  1, NOW(), NOW()),
-  (7, 'Dragon Flag',    'core',       'bodyweight', 'core',       9.50,  1, NOW(), NOW()),
-  (8, 'Dumbbell Curl',  'upper body', 'dumbbell',   'arms',       6.00,  0, NOW(), NOW()),
-  (9, 'Glute Bridge',   'lower body', 'bodyweight', 'glutes',     6.50,  0, NOW(), NOW()),
-  (10, 'Sumo Squat',    'lower body', 'bodyweight', 'legs',       8.50,  0, NOW(), NOW()),
-  (11, 'Treadmill',     'cardio',     'treadmill',  'cardio',     9.00,  0, NOW(), NOW()),
-  (12, 'Dumbbell Row',  'upper body', 'dumbbell',   'back',       7.50,  0, NOW(), NOW()),
-  (13, 'Lunges',        'lower body', 'bodyweight', 'legs',       7.00,  0, NOW(), NOW()),
-  (14, 'Lat Pulldown',  'upper body', 'lat_pulldown', 'back',     7.00,  0, NOW(), NOW()),
-  (15, 'Leg Curl',      'lower body', 'leg_curl_extension', 'legs', 6.50, 0, NOW(), NOW()),
-  (16, 'Leg Extension', 'lower body', 'leg_curl_extension', 'legs', 6.50, 0, NOW(), NOW()),
-  (17, 'Matras Mobility', 'core',     'matras',       'full body', 4.00, 0, NOW(), NOW()),
-  (18, 'Dumbbell Shoulder Press', 'upper body', 'dumbbell', 'shoulders', 7.00, 0, NOW(), NOW()),
-  (19, 'Barbell Deadlift', 'lower body', 'barbell', 'legs', 10.00, 0, NOW(), NOW()),
-  (20, 'Resistance Band Row', 'upper body', 'resistance_band', 'back', 6.50, 0, NOW(), NOW()),
-  (21, 'Kettlebell Swing', 'full body', 'kettlebell', 'full body', 11.00, 0, NOW(), NOW()),
-  (22, 'Ring Row', 'upper body', 'rings', 'back', 7.00, 1, NOW(), NOW()),
-  (23, 'Incline Push Up', 'upper body', 'bodyweight', 'chest', 6.00, 0, NOW(), NOW()),
-  (24, 'Treadmill Incline Walk', 'cardio', 'treadmill', 'cardio', 8.00, 0, NOW(), NOW());
+  (1, 'Push Up',        'upper body', 'repetition', 'bodyweight', 'chest',      7.00,  0, NOW(), NOW()),
+  (2, 'Squat',          'lower body', 'repetition', 'bodyweight', 'legs',       8.00,  0, NOW(), NOW()),
+  (3, 'Plank',          'core',       'timed',      'bodyweight', 'core',       5.00,  0, NOW(), NOW()),
+  (4, 'Lari Santai',    'cardio',     'timed',      'bodyweight', 'cardio',    10.00,  0, NOW(), NOW()),
+  (5, 'Burpee',         'full body',  'repetition', 'bodyweight', 'full body', 12.00,  0, NOW(), NOW()),
+  (6, 'Muscle Up Ring', 'upper body', 'repetition', 'rings',      'back',      11.00,  1, NOW(), NOW()),
+  (7, 'Dragon Flag',    'core',       'repetition', 'bodyweight', 'core',       9.50,  1, NOW(), NOW()),
+  (8, 'Dumbbell Curl',  'upper body', 'repetition', 'dumbbell',   'arms',       6.00,  0, NOW(), NOW()),
+  (9, 'Glute Bridge',   'lower body', 'repetition', 'bodyweight', 'glutes',     6.50,  0, NOW(), NOW()),
+  (10, 'Sumo Squat',    'lower body', 'repetition', 'bodyweight', 'legs',       8.50,  0, NOW(), NOW()),
+  (11, 'Treadmill',     'cardio',     'timed',      'treadmill',  'cardio',     9.00,  0, NOW(), NOW()),
+  (12, 'Dumbbell Row',  'upper body', 'repetition', 'dumbbell',   'back',       7.50,  0, NOW(), NOW()),
+  (13, 'Lunges',        'lower body', 'repetition', 'bodyweight', 'legs',       7.00,  0, NOW(), NOW()),
+  (14, 'Lat Pulldown',  'upper body', 'repetition', 'lat_pulldown', 'back',     7.00,  0, NOW(), NOW()),
+  (15, 'Leg Curl',      'lower body', 'repetition', 'leg_curl_extension', 'legs', 6.50, 0, NOW(), NOW()),
+  (16, 'Leg Extension', 'lower body', 'repetition', 'leg_curl_extension', 'legs', 6.50, 0, NOW(), NOW()),
+  (17, 'Matras Mobility', 'core',     'timed',      'matras',     'full body',  4.00, 0, NOW(), NOW()),
+  (18, 'Dumbbell Shoulder Press', 'upper body', 'repetition', 'dumbbell', 'shoulders', 7.00, 0, NOW(), NOW()),
+  (19, 'Barbell Deadlift', 'lower body', 'repetition', 'barbell', 'legs', 10.00, 0, NOW(), NOW()),
+  (20, 'Resistance Band Row', 'upper body', 'repetition', 'resistance_band', 'back', 6.50, 0, NOW(), NOW()),
+  (21, 'Kettlebell Swing', 'full body', 'repetition', 'kettlebell', 'full body', 11.00, 0, NOW(), NOW()),
+  (22, 'Ring Row', 'upper body', 'repetition', 'rings', 'back', 7.00, 1, NOW(), NOW()),
+  (23, 'Incline Push Up', 'upper body', 'repetition', 'bodyweight', 'chest', 6.00, 0, NOW(), NOW()),
+  (24, 'Treadmill Incline Walk', 'cardio', 'timed', 'treadmill', 'cardio', 8.00, 0, NOW(), NOW());
+
+UPDATE `exercises`
+SET `mode_latihan` = 'timed'
+WHERE LOWER(`nama_latihan`) LIKE '%plank%';
 
 -- ---- workout_logs (riwayat beberapa user dan status akun) -----------------
 --   Tanggal dibuat RELATIF terhadap hari berjalan (CURDATE()) supaya streak,

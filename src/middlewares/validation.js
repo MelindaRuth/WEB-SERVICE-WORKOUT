@@ -223,6 +223,7 @@ const userUpdateSchema = Joi.object({
 
 // Satu daftar kategori — sumber kebenaran tunggal, dipakai pesan error juga.
 const KATEGORI = ["upper body", "lower body", "core", "cardio", "full body"];
+const MODE_LATIHAN = ["repetition", "timed"];
 
 // Aturan per field ditulis SEKALI, dipakai ulang oleh schema create & update.
 // Joi schema itu immutable, jadi menambah .required()/.optional() di tiap
@@ -275,6 +276,7 @@ const exerciseCreateSchema = Joi.object({
     "string.base": "Field body_part harus berupa teks",
   }),
   kalori_per_menit: aturKalori.required(),
+  mode_latihan: Joi.string().valid(...MODE_LATIHAN).optional().default("repetition"),
   is_premium_only: aturPremiumOnly.optional().default(false),
 });
 
@@ -294,6 +296,7 @@ const exerciseUpdateSchema = Joi.object({
     "string.base": "Field body_part harus berupa teks",
   }),
   kalori_per_menit: aturKalori.optional(),
+  mode_latihan: Joi.string().valid(...MODE_LATIHAN).optional(),
   is_premium_only: aturPremiumOnly.optional(),
 }).min(1);
 
@@ -372,14 +375,22 @@ const workoutLogDetailSchema = Joi.object({
     "number.integer": "Field durasi_menit pada details harus bilangan bulat",
     "number.min": "Field durasi_menit pada details minimal 1",
   }),
+  durasi_detik: Joi.number().integer().min(1).max(86400).optional().allow(null).messages({
+    "number.base": "Field durasi_detik pada details harus berupa angka",
+    "number.integer": "Field durasi_detik pada details harus bilangan bulat",
+    "number.min": "Field durasi_detik pada details minimal 1",
+    "number.max": "Field durasi_detik pada details maksimal 86400",
+  }),
 })
   // Aturan bisnis ringan: tiap gerakan harus punya repetisi ATAU durasi,
   // tidak boleh keduanya sekaligus, tidak boleh keduanya kosong.
   .nand("repetition", "durasi_menit")
-  .or("repetition", "durasi_menit")
+  .nand("repetition", "durasi_detik")
+  .nand("durasi_menit", "durasi_detik")
+  .or("repetition", "durasi_menit", "durasi_detik")
   .messages({
     "object.nand":
-      "Field repetition dan durasi_menit pada details tidak boleh diisi bersamaan",
+      "Field repetition, durasi_menit, dan durasi_detik pada details hanya boleh diisi salah satu",
     "object.missing":
       "Field repetition atau durasi_menit pada details wajib diisi salah satu",
   });
@@ -533,6 +544,7 @@ const adminExerciseCreateSchema = Joi.object({
   body_part: Joi.string().valid(...BODY_PARTS).optional().default("full body"),
   kalori_per_menit: Joi.number().positive().max(50).required(),
   is_premium_only: Joi.boolean().optional().default(false),
+  mode_latihan: Joi.string().valid(...MODE_LATIHAN).optional().default("repetition"),
 });
 
 const adminExerciseUpdateSchema = Joi.object({
@@ -542,6 +554,7 @@ const adminExerciseUpdateSchema = Joi.object({
   body_part: Joi.string().valid(...BODY_PARTS).optional(),
   kalori_per_menit: Joi.number().positive().max(50).optional(),
   is_premium_only: Joi.boolean().optional(),
+  mode_latihan: Joi.string().valid(...MODE_LATIHAN).optional(),
 }).min(1);
 
 /* ================================================================== */

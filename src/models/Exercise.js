@@ -17,6 +17,7 @@ const { EQUIPMENT, BODY_PARTS } = require("../config/exerciseTaxonomy");
 // Satu daftar dipakai dua kali: validasi model dan pesan error.
 // Kalau nanti kategori bertambah, cukup ubah di sini.
 const KATEGORI = ["upper body", "lower body", "core", "cardio", "full body"];
+const MODE_LATIHAN = ["repetition", "timed"];
 
 module.exports = (sequelize, DataTypes) => {
   class Exercise extends Model {
@@ -77,6 +78,18 @@ module.exports = (sequelize, DataTypes) => {
           isIn: {
             args: [KATEGORI],
             msg: `Field kategori harus salah satu dari: ${KATEGORI.join(", ")}`,
+          },
+        },
+      },
+
+      mode_latihan: {
+        type: DataTypes.ENUM(...MODE_LATIHAN),
+        allowNull: false,
+        defaultValue: "repetition",
+        validate: {
+          isIn: {
+            args: [MODE_LATIHAN],
+            msg: `Field mode_latihan harus salah satu dari: ${MODE_LATIHAN.join(", ")}`,
           },
         },
       },
