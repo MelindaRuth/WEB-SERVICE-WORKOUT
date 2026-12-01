@@ -7,6 +7,7 @@
  */
 const API_BASE = "/api/v1";
 const AUTH_KEYS = { access: "fitai_access_token" };
+const privateMediaObjectUrls = new Map();
 
 class ApiError extends Error {
   constructor(message, status, errors, payload) {
@@ -103,6 +104,39 @@ async function refreshAccessToken() {
 function clearSession() {
   localStorage.removeItem(AUTH_KEYS.access);
   localStorage.removeItem("fitai_user_id");
+  privateMediaObjectUrls.forEach((url) => URL.revokeObjectURL(url));
+  privateMediaObjectUrls.clear();
+}
+
+async function getPrivateMediaObjectUrl(url) {
+  if (privateMediaObjectUrls.has(url)) return privateMediaObjectUrls.get(url);
+
+  const fetchMedia = () => fetch(url, {
+    credentials: "include",
+    headers: {
+      Authorization: `Bearer ${localStorage.getItem(AUTH_KEYS.access) || ""}`,
+    },
+  });
+  let response = await fetchMedia();
+  if (response.status === 401) {
+    try {
+      await refreshAccessToken();
+      response = await fetchMedia();
+    } catch (error) {
+      clearSession();
+      window.dispatchEvent(new CustomEvent("fitai:session-expired", {
+        detail: { message: error.message || "Sesi telah berakhir" },
+      }));
+      throw new ApiError("Sesi telah berakhir. Silakan masuk kembali.", 401);
+    }
+  }
+  if (!response.ok) {
+    throw new ApiError("Gambar pribadi tidak dapat dimuat.", response.status);
+  }
+
+  const objectUrl = URL.createObjectURL(await response.blob());
+  privateMediaObjectUrls.set(url, objectUrl);
+  return objectUrl;
 }
 
 const api = {
@@ -116,13 +150,23 @@ const api = {
     return result;
   },
   refresh: () => request("/users/refresh", { method: "POST", allowRefresh: false }),
-  logout: () => request("/users/logout", { method: "POST", allowRefresh: false }),
+  logout: async () => {
+    try {
+      return await request("/users/logout", { method: "POST", allowRefresh: false });
+    } finally {
+      clearSession();
+    }
+  },
   updateUser: (id, body) => request(`/users/${id}`, { method: "PUT", body }),
   listUserLogs: (id, query) => request(`/users/${id}/workout-logs`, { query }),
 
   /* ----------------------------- EXERCISE -------------------------- */
   listExercises: (query) => request("/exercises", { query: { limit: 100, ...query } }),
   createExercise: (body) => request("/exercises", { method: "POST", body }),
+  getPersonalImageQuota: () => request("/exercises/image-quota"),
+  generatePersonalExerciseImage: (exerciseId, body) =>
+    request(`/exercises/${exerciseId}/generate-image`, { method: "POST", body }),
+  getPrivateMediaObjectUrl,
 
   /* --------------------------- WORKOUT LOG ------------------------- */
   createLog: (body) => request("/workout-logs", { method: "POST", body }),

@@ -8,6 +8,19 @@ const readBearerToken = (req) => {
   return header.slice(7).trim();
 };
 
+const setRequestAuth = async (req, token) => {
+  const payload = verifyAccessToken(token);
+  const user = await User.findByPk(payload.sub);
+  if (!user) return null;
+  req.auth = {
+    user,
+    user_id: user.id,
+    role: user.role,
+    is_premium: Boolean(user.is_premium),
+  };
+  return user;
+};
+
 const requireAuth = async (req, res, next) => {
   const token = readBearerToken(req);
   if (!token) {
@@ -15,21 +28,41 @@ const requireAuth = async (req, res, next) => {
   }
 
   try {
-    const payload = verifyAccessToken(token);
-    const user = await User.findByPk(payload.sub);
+    const user = await setRequestAuth(req, token);
     if (!user) {
       return res.status(401).json({ status: "fail", message: "Sesi tidak valid" });
     }
-    req.auth = {
-      user,
-      user_id: user.id,
-      role: user.role,
-      is_premium: Boolean(user.is_premium),
-    };
     return next();
   } catch (err) {
     return res.status(401).json({ status: "fail", message: "Token akses tidak valid atau sudah kedaluwarsa" });
   }
+};
+
+const optionalAuth = async (req, res, next) => {
+  const token = readBearerToken(req);
+  req.auth = null;
+  if (token) {
+    try {
+      await setRequestAuth(req, token);
+    } catch (err) {
+      req.auth = null;
+    }
+  }
+  return next();
+};
+
+const requirePremium = async (req, res, next) => {
+  const user = req.auth?.user;
+  if (!user || !user.is_premium) {
+    return res.status(403).json({ status: "fail", message: "Fitur ini khusus pengguna Premium" });
+  }
+
+  if (user.premium_expires_at && new Date(user.premium_expires_at) <= new Date()) {
+    await user.update({ is_premium: false });
+    req.auth.is_premium = false;
+    return res.status(403).json({ status: "fail", message: "Masa Premium Anda telah berakhir" });
+  }
+  return next();
 };
 
 const requireAdmin = (req, res, next) => {
@@ -137,4 +170,13 @@ const listRefreshSessions = async (req, res) => {
   })) });
 };
 
-module.exports = { requireAuth, requireAdmin, refreshAccessToken, logoutCurrentSession, logoutAllSessions, listRefreshSessions };
+module.exports = {
+  requireAuth,
+  optionalAuth,
+  requirePremium,
+  requireAdmin,
+  refreshAccessToken,
+  logoutCurrentSession,
+  logoutAllSessions,
+  listRefreshSessions,
+};

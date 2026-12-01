@@ -149,6 +149,7 @@ CREATE TABLE `exercises` (
 CREATE TABLE `exercise_media` (
   `id`            INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `exercise_id`   INT UNSIGNED NOT NULL,
+  `owner_user_id` INT UNSIGNED NULL,
   `media_type`    ENUM('image','gif','video') NOT NULL DEFAULT 'image',
   `url`           VARCHAR(500) NOT NULL,
   `thumbnail_url` VARCHAR(500) NULL,
@@ -161,8 +162,12 @@ CREATE TABLE `exercise_media` (
   `updated_at`    DATETIME NOT NULL,
   PRIMARY KEY (`id`),
   KEY `exercise_media_exercise_index` (`exercise_id`),
+  KEY `exercise_media_owner_exercise_unique` (`exercise_id`,`owner_user_id`),
   CONSTRAINT `fk_exercise_media_exercise`
     FOREIGN KEY (`exercise_id`) REFERENCES `exercises` (`id`)
+    ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT `fk_exercise_media_owner`
+    FOREIGN KEY (`owner_user_id`) REFERENCES `users` (`id`)
     ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

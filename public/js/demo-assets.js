@@ -78,10 +78,25 @@ const tipeMediaDemo = (src) => {
  * Cari aset demo untuk satu gerakan.
  * @returns {{src:string, type:"gif"|"video"|"image", poster?:string, credit?:string, note?:string}|null}
  */
-function resolveDemoAsset(namaLatihan) {
+function resolveDemoAsset(namaLatihan, exercise = null) {
   const nama = String(namaLatihan || "").trim().toLowerCase();
   const slug = demoSlug(namaLatihan);
   if (!slug) return null;
+
+  const media = Array.isArray(exercise?.media)
+    ? exercise.media.find((item) => item?.url && item.media_type)
+    : exercise?.media;
+  if (media?.url) {
+    return {
+      src: media.url,
+      type: media.media_type === "video" || media.media_type === "gif"
+        ? media.media_type
+        : tipeMediaDemo(media.url),
+      poster: media.thumbnail_url || undefined,
+      credit: media.credit || undefined,
+      private: Boolean(media.is_personal),
+    };
+  }
 
   const entri = DEMO_ASSETS[nama] || DEMO_ASSETS[slug] || null;
   if (entri && entri.src) {
@@ -129,8 +144,8 @@ async function pilihAsetDemoTersedia(kandidat = []) {
  * Isi rak/modal demo untuk satu gerakan (async: probe file dulu).
  * @returns {Promise<string>} markup HTML media atau placeholder
  */
-async function isiDemo(namaLatihan, { besar = false } = {}) {
-  const aset = resolveDemoAsset(namaLatihan);
+async function isiDemo(namaLatihan, { besar = false, exercise = null } = {}) {
+  const aset = resolveDemoAsset(namaLatihan, exercise);
   if (!aset) return templateDemoPlaceholder(namaLatihan);
 
   let src = aset.src;
@@ -138,10 +153,22 @@ async function isiDemo(namaLatihan, { besar = false } = {}) {
     const tersedia = await pilihAsetDemoTersedia(aset.kandidatSrc);
     if (!tersedia) return templateDemoPlaceholder(namaLatihan);
     src = tersedia;
+  } else if (aset.private) {
+    src = await api.getPrivateMediaObjectUrl(src);
   }
-  return templateDemoMedia({ ...aset, src, type: tipeMediaDemo(src) }, namaLatihan, {
+
+  return templateDemoMedia({ ...aset, src, type: aset.type || tipeMediaDemo(src) }, namaLatihan, {
     besar,
   });
+}
+
+function templateDemoLoadError(namaLatihan) {
+  return `
+    <div class="fit-demo-media-wrap is-empty" data-demo-nama="${esc(namaLatihan)}">
+      <div class="fit-demo-empty">
+        <p class="fit-mono mb-0">MEDIA PRIBADI TIDAK DAPAT DIMUAT</p>
+      </div>
+    </div>`;
 }
 
 /** Markup media (img/gif atau video) + placeholder cadangan. */
@@ -190,4 +217,8 @@ function templateDemoPlaceholder(namaLatihan, emoji, slug) {
         </p>
       </div>
     </div>`;
+}
+
+if (typeof module !== "undefined" && module.exports) {
+    module.exports = { demoSlug, resolveDemoAsset, isiDemo, templateDemoLoadError };
 }

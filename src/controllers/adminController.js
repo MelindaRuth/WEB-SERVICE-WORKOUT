@@ -12,7 +12,7 @@ const {
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const axios = require("axios");
+const { CloudflareImageError, DEFAULT_IMAGE_MODEL, generateCloudflareImage } = require("../services/cloudflareImage");
 
 const audit = async (req, action, entityType, entityId, beforeData, afterData) =>
   AdminActionLog.create({
@@ -270,7 +270,7 @@ const listExerciseMedia = async (req, res) => {
   const exercise = await Exercise.findByPk(req.params.id);
   if (!exercise) return res.status(404).json({ status: "fail", message: "Exercise tidak ditemukan" });
   const media = await ExerciseMedia.findAll({
-    where: { exercise_id: exercise.id },
+    where: { exercise_id: exercise.id, owner_user_id: null },
     order: [["is_primary", "DESC"], ["id", "DESC"]],
   });
   return res.status(200).json({ status: "success", data: media });
@@ -289,10 +289,14 @@ const createExerciseMedia = async (req, res) => {
       ? "video"
       : "image";
   if (req.validated.is_primary) {
-    await ExerciseMedia.update({ is_primary: false }, { where: { exercise_id: exercise.id } });
+    await ExerciseMedia.update(
+      { is_primary: false },
+      { where: { exercise_id: exercise.id, owner_user_id: null } },
+    );
   }
   const media = await ExerciseMedia.create({
     exercise_id: exercise.id,
+    owner_user_id: null,
     media_type: mediaType,
     url: `/uploads/exercises/${req.file.filename}`,
     source: req.validated.source || "upload",
@@ -306,7 +310,9 @@ const createExerciseMedia = async (req, res) => {
 };
 
 const deleteExerciseMedia = async (req, res) => {
-  const media = await ExerciseMedia.findByPk(req.params.mediaId);
+  const media = await ExerciseMedia.findOne({
+    where: { id: req.params.mediaId, owner_user_id: null },
+  });
   if (!media) return res.status(404).json({ status: "fail", message: "Media tidak ditemukan" });
   if (media.url.startsWith("/uploads/")) {
     const filePath = path.join(process.cwd(), "public", media.url.replace(/^\//, ""));
@@ -359,52 +365,54 @@ const generateExerciseImage = async (req, res) => {
   const exercise = await Exercise.findByPk(req.params.id);
   if (!exercise) return res.status(404).json({ status: "fail", message: "Exercise tidak ditemukan" });
 
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return res.status(503).json({ status: "error", message: "Provider image belum dikonfigurasi" });
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const apiToken = process.env.CLOUDFLARE_API_TOKEN;
+  if (!accountId || !apiToken) {
+    return res.status(503).json({ status: "error", message: "Cloudflare Workers AI belum dikonfigurasi" });
+  }
 
-  const model = process.env.GEMINI_IMAGE_MODEL || "gemini-2.5-flash-image";
-  const timeout = Number(process.env.GEMINI_IMAGE_TIMEOUT_MS) || 90000;
+  const model = process.env.CLOUDFLARE_IMAGE_MODEL || DEFAULT_IMAGE_MODEL;
+  const timeout = Number(process.env.CLOUDFLARE_IMAGE_TIMEOUT_MS) || 90000;
   const prompt = `${req.validated.prompt}. Buat ilustrasi olahraga profesional untuk gerakan '${exercise.nama_latihan}', kategori ${exercise.kategori}, equipment ${exercise.equipment}, ${exercise.body_part}. Gunakan latar bersih, tubuh proporsional, gerakan jelas, tanpa teks atau watermark.`;
 
   try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-    const response = await axios.post(url, {
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: { responseModalities: ["TEXT", "IMAGE"] },
-    }, {
-      headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
-      timeout,
-    });
-
-    const parts = response.data?.candidates?.[0]?.content?.parts || [];
-    const imagePart = parts.find((part) => part.inlineData?.data || part.inline_data?.data);
-    const base64 = imagePart?.inlineData?.data || imagePart?.inline_data?.data;
-    if (!base64) return res.status(502).json({ status: "error", message: "Provider tidak mengembalikan data gambar" });
-
-    const mimeType = imagePart.inlineData?.mimeType || imagePart.inline_data?.mime_type || "image/png";
-    const extension = mimeType === "image/jpeg" ? ".jpg" : mimeType === "image/webp" ? ".webp" : ".png";
-    const filename = `${Date.now()}-${crypto.randomBytes(8).toString("hex")}${extension}`;
+    const image = await generateCloudflareImage({ accountId, apiToken, model, timeout, prompt });
+    const filename = `${Date.now()}-${crypto.randomBytes(8).toString("hex")}.jpg`;
     const uploadDir = path.join(process.cwd(), "public", "uploads", "exercises");
     fs.mkdirSync(uploadDir, { recursive: true });
-    fs.writeFileSync(path.join(uploadDir, filename), Buffer.from(base64, "base64"));
+    fs.writeFileSync(path.join(uploadDir, filename), image);
 
-    if (req.validated.is_primary) await ExerciseMedia.update({ is_primary: false }, { where: { exercise_id: exercise.id } });
+    if (req.validated.is_primary) {
+      await ExerciseMedia.update(
+        { is_primary: false },
+        { where: { exercise_id: exercise.id, owner_user_id: null } },
+      );
+    }
     const media = await ExerciseMedia.create({
       exercise_id: exercise.id,
+      owner_user_id: null,
       media_type: "image",
       url: `/uploads/exercises/${filename}`,
       source: "text_to_image",
       prompt: req.validated.prompt,
       status: "ready",
       is_primary: Boolean(req.validated.is_primary),
-      credit: `Gemini ${model}`,
+      credit: `Cloudflare Workers AI ${model}`,
     });
     await audit(req, "generate", "exercise_media", media.id, null, media.get({ plain: true }));
     return res.status(201).json({ status: "success", message: "Gambar exercise berhasil dibuat", data: media });
   } catch (err) {
-    const status = err.code === "ECONNABORTED" ? 504 : err.response ? 502 : 503;
-    const message = status === 504 ? "Pembuatan gambar melewati batas waktu" : status === 502 ? "Provider image tidak dapat memproses permintaan" : "Provider image tidak dapat dihubungi";
-    console.error("[GEMINI IMAGE]", err.response?.status, err.response?.data || err.message);
+    const status = err.code === "ECONNABORTED" || err.code === "ETIMEDOUT"
+      ? 504
+      : err.response || err instanceof CloudflareImageError && err.code === "INVALID_RESPONSE" || err instanceof CloudflareImageError && err.code === "INVALID_IMAGE"
+        ? 502
+        : 503;
+    const message = status === 504
+      ? "Pembuatan gambar melewati batas waktu"
+      : status === 502
+        ? "Cloudflare Workers AI tidak mengembalikan gambar yang valid"
+        : "Cloudflare Workers AI tidak dapat dihubungi";
+    console.error("[CLOUDFLARE IMAGE]", err.response?.status || err.code || "request_failed");
     return res.status(status).json({ status: "fail", message });
   }
 };

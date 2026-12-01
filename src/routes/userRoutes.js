@@ -48,7 +48,7 @@ router
 //   GET /api/v1/users/:id/workout-logs
 router
   .route("/:id/workout-logs")
-  .get(validate(schemas.userWorkoutLogsQuerySchema, "query"), listUserWorkoutLogs)
+  .get(requireAuth, validate(schemas.userWorkoutLogsQuerySchema, "query"), listUserWorkoutLogs)
   .all(methodNotAllowed("GET"));
 
 // "/:id" -> GET detail | PUT update | DELETE (soft)

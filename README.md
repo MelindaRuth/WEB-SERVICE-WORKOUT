@@ -107,9 +107,11 @@ Semua konfigurasi dibaca dari variabel lingkungan. **Jangan** commit `.env`
 | `DB_AUTOSYNC`      | `true`                    | `true` → sync tabel saat startup; `false` → andalkan `npm run migrate` |
 | `GEMINI_API_KEY`   | `AIza...`                 | Kunci API Gemini. **Placeholder** → jalur Premium mengembalikan 502 + fallback |
 | `GEMINI_MODEL`     | `gemini-3.8-flash`        | Model Gemini yang dipakai                                         |
-| `GEMINI_IMAGE_MODEL` | `gemini-nano-banana-2.1` | Model Gemini Image untuk membuat gambar exercise di Admin         |
-| `GEMINI_IMAGE_TIMEOUT_MS` | `90000`            | Batas waktu generate gambar (ms)                                   |
 | `GEMINI_TIMEOUT_MS`| `8000`                    | Batas waktu panggilan Gemini (ms). Melewati → 504 + fallback       |
+| `CLOUDFLARE_ACCOUNT_ID` | *(isi sendiri)*     | Account ID Cloudflare untuk Workers AI (server-side)              |
+| `CLOUDFLARE_API_TOKEN` | *(isi sendiri)*       | Token Cloudflare Workers AI (server-side; jangan dibagikan/commit) |
+| `CLOUDFLARE_IMAGE_MODEL` | `@cf/black-forest-labs/flux-1-schnell` | Model gambar Workers AI |
+| `CLOUDFLARE_IMAGE_TIMEOUT_MS` | `90000`     | Batas waktu generate gambar (ms)                                   |
 | `DETIK_PER_REP`    | `3`                       | Estimasi detik/repetisi untuk hitung kalori gerakan berbasis set   |
 
 **Kredensial rahasia tidak pernah ditulis di kode** — hanya dari `.env`.
@@ -152,12 +154,18 @@ adalah acuan umum, bukan target medis personal.
 
 | Method   | Path                     | Deskripsi                                            | Sukses | Error                     |
 |----------|--------------------------|------------------------------------------------------|--------|---------------------------|
-| `GET`    | `/api/v1/exercises`      | Daftar + filter `?kategori=&equipment=&body_part=&keyword=&sort=&order=&limit=&offset=` | 200 | — |
+| `GET`    | `/api/v1/exercises`      | Daftar + filter; opsional bearer token menampilkan media global dan media milik user saja | 200 | — |
+| `GET`    | `/api/v1/exercises/image-quota` | Sisa kuota gambar AI Premium (30/bulan, 5/hari; waktu UTC) | 200 | 401, 403 |
+| `POST`   | `/api/v1/exercises/:id/generate-image` | Buat atau ulang gambar statis pribadi (Premium; maksimal 30 sukses/bulan dan 5/hari) | 201 | 401, 403, 404, 429, 502/503/504 |
+| `GET`    | `/api/v1/exercises/:id/media/:mediaId/content` | Ambil gambar AI pribadi dengan autentikasi pemilik | 200 | 401, 404 |
 | `POST`   | `/api/v1/exercises`      | Tambah gerakan (master data Admin)                    | 201    | 400, 409 (nama kembar)     |
 | `PATCH`  | `/api/v1/exercises/:id`  | Update sebagian (tanpa default yang menyelinap)        | 200    | 400, 404                  |
 | `DELETE` | `/api/v1/exercises/:id`  | Hapus gerakan                                         | 200    | 404, 409 (masih dirujuk)   |
 
 > Tidak ada `GET /exercises/:id` — memanggilnya menghasilkan **405** dengan header `Allow: PATCH, DELETE`.
+>
+> Gambar pribadi hanya dihitung setelah berhasil; reservasi request yang gagal dibatalkan.
+> Media katalog Admin dibagikan ke pengguna dan diprioritaskan di atas gambar AI pribadi.
 
 ### Workout Logs (`/api/v1/workout-logs`)
 
@@ -189,14 +197,27 @@ Admin menggunakan JWT terpisah dari status Premium:
 - `GET/PATCH/DELETE /api/v1/admin/users` (filter, soft-delete, restore, payment & workout history)
 - `GET/POST/PATCH/DELETE /api/v1/admin/equipments`
 - `GET/POST/PATCH/DELETE /api/v1/admin/exercises`
-- `POST /api/v1/admin/exercises/:id/media/generate` — generate gambar via Gemini Image; image output disimpan dan dicatat sebagai media
+- `POST /api/v1/admin/exercises/:id/generate-image` — generate gambar exercise via Cloudflare Workers AI; hasil disimpan sebagai media utama dan audit log
 - `GET/POST /api/v1/admin/exercises/:id/media` — lihat atau upload media
 - `GET/POST/PATCH/DELETE /api/v1/admin/pricing-plans`
 - `GET /api/v1/admin/audit-logs`
 
-Generate gambar membutuhkan `GEMINI_API_KEY` yang mendukung Gemini API dan
-`GEMINI_IMAGE_MODEL`. Hasilnya disimpan ke `public/uploads/exercises/`; tanpa
-kunci API endpoint mengembalikan 503, sedangkan kegagalan upstream menjadi 502.
+Pengguna Premium dapat membuat contoh AI per gerakan dari halaman LOG. Hasilnya
+disimpan sebagai media pribadi dan hanya disertakan pada katalog untuk pemiliknya;
+media pribadi didahulukan daripada media global pada tampilan pemilik. Pengguna
+Free ditolak server dengan 403. Satu akun hanya dapat membuat satu gambar untuk
+setiap gerakan; permintaan berikutnya mengembalikan hasil yang sudah ada.
+Admin tetap dapat membuat atau mengunggah media global melalui Admin.
+
+Generate gambar dilakukan manual per gerakan (tidak ada generate massal). Isi `CLOUDFLARE_ACCOUNT_ID` dan
+`CLOUDFLARE_API_TOKEN` pada `.env` server; kredensial tidak pernah dikirim ke browser.
+Model default adalah `@cf/black-forest-labs/flux-1-schnell`. Hasil JPEG disimpan di
+`public/uploads/exercises/` dan dicatat sebagai media. Media utama yang siap akan
+ditampilkan di katalog contoh gerakan LOG dan popup workout terpandu; bila belum
+ada, aset demo statis tetap menjadi fallback. Tanpa konfigurasi endpoint
+mengembalikan 503. File disimpan di `public/uploads/exercises/` dengan URL acak;
+API mengisolasi media berdasarkan pemilik, tetapi URL file itu sendiri bukan
+mekanisme privasi kriptografis.
 
 Semua route `/api/v1/admin/*` membutuhkan `Authorization: Bearer <access_token>`
 dan role `admin`. Token tidak boleh dibuat dari `is_premium`.
@@ -205,6 +226,15 @@ Migrasi database non-destructive untuk instalasi lama:
 
 ```bash
 npm run migrate:phase-a
+```
+
+Untuk instalasi yang tabel `exercise_media`-nya sudah dibuat sebelum kepemilikan
+media diperkenalkan, jalankan migrasi non-destructive berikut. Migrasi ini juga
+mengizinkan riwayat gambar ulang dan memindahkan gambar AI pribadi lama keluar
+dari folder statis publik:
+
+```bash
+npm run migrate:exercise-media-owner
 ```
 
 ### Payments (`/api/v1/payments`) — integrasi Midtrans (Snap)
@@ -251,12 +281,13 @@ Integrasi berbiaya/bergantung pada file **tidak berjalan otomatis**:
 - `runPaymentWebhook=true` menjalankan simulasi settlement untuk transaksi yang
   berhasil dibuat. Kunci di Environment Postman harus sama dengan
   `MIDTRANS_SERVER_KEY` pada `.env`; jangan gunakan kunci Production untuk tes ini.
-- `runImageGeneration=true` memanggil Gemini Image dan memerlukan API key yang valid.
+- `runImageGeneration=true` memanggil Cloudflare Workers AI dan memerlukan
+  `CLOUDFLARE_ACCOUNT_ID` serta `CLOUDFLARE_API_TOKEN` di `.env`.
 - `runMediaUpload=true` menjalankan upload; pilih file secara manual pada request
   di Postman terlebih dahulu.
 
 Sakelar tersebut default-nya `false`, jadi Runner standar tidak membuat transaksi
-Midtrans atau memanggil Gemini. Pengujian standar tetap mencakup status autentikasi,
+Midtrans atau memanggil Cloudflare. Pengujian standar tetap mencakup status autentikasi,
 validasi, route Admin, serta penolakan signature webhook yang tidak valid.
 
 ---

@@ -65,6 +65,9 @@ const toISO = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDat
 const todayISO = () => toISO(new Date());
 const parseISO = (s) => new Date(`${String(s).slice(0, 10)}T00:00:00`);
 const addDays = (d, n) => new Date(d.getTime() + n * 86400000);
+const isPremiumActive = (user = state.user) =>
+  Boolean(user?.is_premium) &&
+  (!user.premium_expires_at || new Date(user.premium_expires_at) > new Date());
 
 const DAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -765,7 +768,10 @@ function previewDemo() {
   const d = state.draft;
   if (d.custom) return { id: null, nama_latihan: d.namaCustom || "" };
   const id = d.previewId ?? d.selectedIds[d.selectedIds.length - 1];
-  return state.exercises.find((e) => e.id === Number(id)) || state.exercises[0] || null;
+  return state.exercises.find((e) => e.id === Number(id))
+    || state.exerciseCache[id]
+    || state.exercises[0]
+    || null;
 }
 
 function templateDemoHead(nama) {
@@ -798,7 +804,15 @@ async function perbaruiDemoPanel() {
   if (!panel) return;
   const nama = previewDemo()?.nama_latihan || "";
   const token = ++demoPanelToken;
-  const media = await isiDemo(nama);
+  let media;
+  try {
+    media = await isiDemo(nama, { exercise: previewDemo() });
+  } catch (error) {
+    if (token !== demoPanelToken || $("#demoPanel") !== panel) return;
+    panel.innerHTML = `${templateDemoHead(nama)}${templateDemoLoadError(nama)}`;
+    toast(error.message || "Gagal memuat media gerakan.", "danger");
+    return;
+  }
   // Abaikan hasil lama bila pengguna sudah pindah pilihan / pindah halaman.
   if (token !== demoPanelToken || $("#demoPanel") !== panel) return;
   panel.innerHTML = `${templateDemoHead(nama)}${media}`;
@@ -860,7 +874,15 @@ async function bukaDemoModal(ex) {
   demoModalInstance.show();
 
   const token = ++demoModalToken;
-  const media = await isiDemo(nama, { besar: true });
+  let media;
+  try {
+    media = await isiDemo(nama, { besar: true, exercise: ex });
+  } catch (error) {
+    if (token !== demoModalToken) return;
+    $("#modalDemoBody").innerHTML = templateModalDemo(nama, templateDemoLoadError(nama));
+    toast(error.message || "Gagal memuat media gerakan.", "danger");
+    return;
+  }
   // Token khusus modal: hasil lama dibuang hanya bila modal sudah dibuka lagi.
   if (token !== demoModalToken) return;
   $("#modalDemoBody").innerHTML = templateModalDemo(nama, media);
@@ -959,7 +981,7 @@ async function muatDemoLatihanTerpandu() {
   if (container.dataset.exercise === token) return;
   container.dataset.exercise = token;
   container.innerHTML = templateDemoLoading();
-  const media = await isiDemo(exercise.name, { besar: true });
+  const media = await isiDemo(exercise.name, { besar: true, exercise });
   if (container.dataset.exercise === token && state.workoutTimer.active) container.innerHTML = media;
 }
 
@@ -1051,6 +1073,7 @@ function mulaiLatihanWorkout(app) {
         id: exercise.id,
         name: exercise.nama_latihan,
         mode: exercise.mode_latihan === "timed" ? "timed" : "repetition",
+        media: exercise.media,
         ...defaults,
         ...(draft.exercisePlans[exercise.id] || {}),
       };
@@ -1110,6 +1133,35 @@ function lanjutWorkout(app) {
   timer.started = false;
   timer.remaining = exerciseTimer().target;
   renderWorkoutTimer();
+}
+
+async function buatContohAI(exerciseId, button, app, regenerate = false) {
+  const exercise = state.exerciseCache[exerciseId] || state.exercises.find((item) => item.id === exerciseId);
+  if (!exercise || !isPremiumActive()) return;
+  button.disabled = true;
+  button.textContent = "MEMBUAT…";
+  try {
+    if (regenerate) {
+      const quota = (await api.getPersonalImageQuota()).data;
+      const confirmation = `Buat ulang gambar ${exercise.nama_latihan}?\n\nSisa kuota: ${quota.dailyRemaining}/${quota.dailyLimit} hari ini dan ${quota.monthlyRemaining}/${quota.monthlyLimit} bulan ini.\nGambar lama tetap digunakan jika pembuatan gagal.`;
+      if (!window.confirm(confirmation)) {
+        button.disabled = false;
+        button.textContent = "BUAT ULANG AI";
+        return;
+      }
+    }
+    await api.generatePersonalExerciseImage(exerciseId, {
+      prompt: `Ilustrasi edukatif profesional untuk memperjelas teknik ${exercise.nama_latihan}; tampilkan posisi tubuh dan gerakan dengan jelas, anatomi proporsional, latar bersih, tanpa teks atau watermark`,
+      is_primary: true,
+    });
+    state.exerciseQueryKey = null;
+    await renderLog(app);
+    toast("Contoh AI pribadi berhasil dibuat ✅");
+  } catch (err) {
+    button.disabled = false;
+    button.textContent = regenerate ? "BUAT ULANG AI" : "BUAT CONTOH AI";
+    toast(err.message || "Gagal membuat contoh AI", "danger");
+  }
 }
 
 function batalkanWorkoutTerpandu() {
@@ -1272,13 +1324,26 @@ async function renderLog(app) {
           .map((e) => {
             const terkunci = e.is_premium_only && !state.user.is_premium;
             const terpilih = d.selectedIds.includes(e.id);
+            const mediaLatihan = e.media || [];
+            const punyaMediaKatalog = mediaLatihan.some((media) => media?.url && !media.is_personal);
+            const punyaGambarAI = mediaLatihan.some((media) =>
+              media?.url && media.is_personal && media.source === "text_to_image" && media.media_type === "image"
+            );
+            const aksiContohAI = punyaMediaKatalog
+              ? ""
+              : isPremiumActive()
+                ? punyaGambarAI
+                  ? `<button type="button" class="btn fit-ex-ai" data-regenerate-personal-image="${e.id}">BUAT ULANG AI</button>`
+                  : `<button type="button" class="btn fit-ex-ai" data-generate-personal-image="${e.id}">BUAT CONTOH AI</button>`
+                : `<button type="button" class="btn fit-ex-ai" data-personal-image-upgrade="${e.id}">AI · PREMIUM ✦</button>`;
             // Kartu = div[role=button] agar tombol ▶ di dalamnya tidak jadi
             // <button> di dalam <button> (HTML invalid + tidak bisa di-tab).
-            return `<div class="fit-ex-btn ${terpilih ? "active" : ""} ${terkunci ? "is-locked" : ""}"
+            return `<div class="fit-ex-btn ${terpilih ? "active" : ""} ${terkunci ? "is-locked" : ""} ${aksiContohAI ? "has-ai-action" : ""}"
                          data-id="${e.id}" role="button" tabindex="${terkunci ? -1 : 0}"
                          aria-pressed="${terpilih}" ${terkunci ? "aria-disabled='true' title='Khusus premium'" : ""}>
                       <span class="ex-emoji">${terkunci ? "🔒" : exEmoji(e.nama_latihan)}</span>
                       <span>${esc(e.nama_latihan)}<small class="fit-mono d-block">${e.mode_latihan === "timed" ? "TIMER" : "REPETISI"} · ${esc(labelEquipment(e.equipment))} · ${esc(labelBodyPart(e.body_part))}</small></span>
+                      ${aksiContohAI}
                       ${
                         terkunci
                           ? ""
@@ -1388,6 +1453,31 @@ async function renderLog(app) {
   });
   // Kartu gerakan: klik ▶ = lihat contoh, klik badan kartu = pilih/deselect.
   $("#exercisePicker")?.addEventListener("click", (e) => {
+    const regenerateButton = e.target.closest("[data-regenerate-personal-image]");
+    if (regenerateButton) {
+      e.preventDefault();
+      e.stopPropagation();
+      buatContohAI(Number(regenerateButton.dataset.regeneratePersonalImage), regenerateButton, app, true);
+      return;
+    }
+
+    const generateButton = e.target.closest("[data-generate-personal-image]");
+    if (generateButton) {
+      e.preventDefault();
+      e.stopPropagation();
+      buatContohAI(Number(generateButton.dataset.generatePersonalImage), generateButton, app);
+      return;
+    }
+
+    const upgradeButton = e.target.closest("[data-personal-image-upgrade]");
+    if (upgradeButton) {
+      e.preventDefault();
+      e.stopPropagation();
+      toast("Pembuatan contoh AI tersedia khusus untuk pengguna Premium.", "info");
+      $("#btnProfile")?.click();
+      return;
+    }
+
     // Tombol ▶ kecil: buka modal contoh gerakan, bukan memilih latihan.
     const pemicuDemo = e.target.closest("[data-demo-id]");
     if (pemicuDemo) {
@@ -2213,11 +2303,14 @@ function openExerciseImageGenerationModal(exerciseId) {
   openAdminForm({
     title: "GENERATE GAMBAR EXERCISE",
     fields: [
-      { name: "prompt", label: "PROMPT GAMBAR", type: "textarea", required: true, maxlength: 1000, rows: 4, help: "Tulis instruksi visual yang spesifik. Gambar dibuat melalui Gemini Image." },
+      { name: "prompt", label: "PROMPT GAMBAR", type: "textarea", required: true, maxlength: 1000, rows: 4, help: "Tulis instruksi visual yang spesifik. Gambar dibuat melalui Cloudflare Workers AI." },
       { name: "is_primary", label: "JADIKAN MEDIA UTAMA", type: "checkbox", value: true },
     ],
     onSubmit: async ({ prompt, is_primary }) => {
-      await api.adminGenerateExerciseImage(exerciseId, { prompt, is_primary });
+      const result = await api.adminGenerateExerciseImage(exerciseId, { prompt, is_primary });
+      const exercise = state.exerciseCache[exerciseId];
+      if (exercise && is_primary) exercise.media = [result.data];
+      state.exerciseQueryKey = null;
       toast("Gambar exercise berhasil dibuat ✅");
       await renderRoute();
     },
