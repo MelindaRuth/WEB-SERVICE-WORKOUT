@@ -1064,7 +1064,7 @@ async function renderLog(app) {
         </div>
       </div>
 
-      <div id="exercisePicker" class="fit-ex-grid mb-3" ${d.custom ? "hidden" : ""}>
+      <div id="exercisePicker" class="fit-ex-grid mb-3" tabindex="0" role="region" aria-label="Daftar gerakan, gulir untuk melihat lainnya" ${d.custom ? "hidden" : ""}>
         ${state.exercises
           .map((e) => {
             const terkunci = e.is_premium_only && !state.user.is_premium;
@@ -1086,6 +1086,7 @@ async function renderLog(app) {
           })
           .join("")}
       </div>
+      ${state.exercises.length > 10 && !d.custom ? `<p class="fit-mono mb-2" style="font-size:.62rem;opacity:.7">Gulir daftar gerakan untuk melihat pilihan lainnya.</p>` : ""}
       <div class="d-flex align-items-center justify-content-between gap-2 mb-3">
         <span class="fit-mono" id="exerciseResultCount">${state.exercises.length} dari ${state.exerciseTotal} gerakan</span>
         ${
@@ -2100,6 +2101,7 @@ async function renderProgress(app) {
         nama: e.nama_latihan,
         label: detailLabel(e),
         kcal: num(e.WorkoutDetail?.kalori_terbakar),
+        catatan: d.catatan,
       }))
     );
     g.kcal = g.logs.reduce((s, l) => s + num(l.total_kalori), 0);
@@ -2112,6 +2114,13 @@ async function renderProgress(app) {
   const maxCount = mostLogged.length ? mostLogged[0][1] : 1;
 
   const today = todayISO();
+  const renderHistoryExercise = (exercise) => {
+    const catatan = exercise.catatan && exercise.catatan.startsWith("@") ? ` ${esc(exercise.catatan)}` : "";
+    return `<div class="fit-detail-line">
+      <span>${exEmoji(exercise.nama)} <b style="font-size:.78rem">${esc(exercise.nama)}</b></span>
+      <span class="fit-mono">${esc(exercise.label)}${catatan}</span>
+    </div>`;
+  };
 
   app.innerHTML = `
     <section class="fit-hero">
@@ -2224,7 +2233,7 @@ async function renderProgress(app) {
       groups.length
         ? groups
             .map(
-              (g) => `<div class="fit-card mb-3">
+              (g, groupIndex) => `<div class="fit-card mb-3">
                 <div class="d-flex justify-content-between align-items-start mb-2">
                   <div>
                     <div class="fit-display" style="font-size:.95rem">${fmtDateUpper(g.date)}</div>
@@ -2232,19 +2241,10 @@ async function renderProgress(app) {
                   </div>
                   ${g.iso === today ? `<span class="fit-badge-lime">TODAY</span>` : ""}
                 </div>
-                ${g.detail
-                  .map((d) => {
-                    const catatan = d.catatan && d.catatan.startsWith("@") ? ` ${esc(d.catatan)}` : "";
-                    return (d.exercises || [])
-                      .map(
-                        (e) => `<div class="fit-detail-line">
-                          <span>${exEmoji(e.nama_latihan)} <b style="font-size:.78rem">${esc(e.nama_latihan)}</b></span>
-                          <span class="fit-mono">${esc(detailLabel(e))}${catatan}</span>
-                        </div>`
-                      )
-                      .join("");
-                  })
-                  .join("")}
+                <div class="fit-history-exercises" data-history-exercises="${groupIndex}" tabindex="0" role="region" aria-label="Daftar gerakan ${fmtDateUpper(g.date)}">
+                  ${g.exercises.slice(0, 5).map(renderHistoryExercise).join("")}
+                  ${g.exercises.length > 5 ? `<div class="fit-history-scroll-hint fit-mono" data-history-scroll-hint role="status">Gulir untuk memuat gerakan · 5 / ${g.exercises.length}</div>` : ""}
+                </div>
               </div>`
             )
             .join("")
@@ -2258,6 +2258,28 @@ async function renderProgress(app) {
     </div>` : `<p class="fit-mono mt-2">${logList.total} sesi</p>`}
 
     <a href="#/log" class="btn fit-btn-primary mt-2">+ TAMBAH SESI BARU</a>`;
+
+  groups.forEach((g, groupIndex) => {
+    const list = $(`[data-history-exercises="${groupIndex}"]`, app);
+    if (!list || g.exercises.length <= 5) return;
+
+    let renderedCount = 5;
+    list.addEventListener("scroll", () => {
+      if (list.scrollTop + list.clientHeight < list.scrollHeight - 8) return;
+
+      const nextCount = Math.min(renderedCount + 5, g.exercises.length);
+      const rows = g.exercises.slice(renderedCount, nextCount).map(renderHistoryExercise).join("");
+      list.querySelector("[data-history-scroll-hint]")?.remove();
+      list.insertAdjacentHTML("beforeend", rows);
+      renderedCount = nextCount;
+      if (renderedCount < g.exercises.length) {
+        list.insertAdjacentHTML(
+          "beforeend",
+          `<div class="fit-history-scroll-hint fit-mono" data-history-scroll-hint role="status">Gulir untuk memuat gerakan · ${renderedCount} / ${g.exercises.length}</div>`
+        );
+      }
+    });
+  });
 
   $("#historyFilters").addEventListener("submit", (e) => {
     e.preventDefault();
