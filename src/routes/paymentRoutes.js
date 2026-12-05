@@ -9,16 +9,23 @@ const router = express.Router();
 
 const methodNotAllowed = require("../middlewares/methodNotAllowed");
 const { validate, schemas } = require("../middlewares/validation");
+const { requireAuth } = require("../middlewares/auth");
 
 const {
+  listActivePricingPlans,
   createTransaction,
   midtransNotification,
 } = require("../controllers/paymentController");
 
+router
+  .route("/plans")
+  .get(listActivePricingPlans)
+  .all(methodNotAllowed("GET"));
+
 // "/transaction" -> klien minta token Snap untuk mulai membayar.
 router
   .route("/transaction")
-  .post(validate(schemas.paymentCreateSchema), createTransaction)
+  .post(requireAuth, validate(schemas.paymentCreateSchema), createTransaction)
   .all(methodNotAllowed("POST"));
 
 // "/notification" -> webhook server-to-server dari Midtrans (TANPA validasi Joi;

@@ -80,10 +80,13 @@ mengelola skema murni lewat `sql/schema.sql`.
 | `npm run migrate schema` | Hanya rebuild tabel (tanpa seed)                       |
 | `npm run seed`       | Hanya isi ulang data awal (tabel harus sudah ada)          |
 | `npm run migrate:filters` | Tambah metadata equipment/body part ke DB lama tanpa reset |
+| `npm run migrate:guided-workout` | Tambah klasifikasi mode exercise dan durasi set presisi tanpa reset |
 
 > `npm run migrate` membangun ulang tabel dan menghapus data lama. Untuk database
-> proyek yang sudah berisi data, jalankan `npm run migrate:filters` agar hanya
-> menambahkan kolom filter yang belum ada.
+> proyek yang sudah berisi data, jalankan migrasi yang sesuai tanpa reset; sebelum
+> memakai sesi terpandu, jalankan `npm run migrate:guided-workout`.
+> Klasifikasi gerakan yang sudah ada dapat disetel dari Admin → Exercises:
+> pilih **Repetisi** atau **Berdurasi (timer)**. Gerakan baru default ke repetisi.
 
 ---
 
@@ -103,8 +106,12 @@ Semua konfigurasi dibaca dari variabel lingkungan. **Jangan** commit `.env`
 | `DB_NAME`          | `workout_tracker`         | Nama database (dibuat otomatis oleh migrate/autosync)              |
 | `DB_AUTOSYNC`      | `true`                    | `true` → sync tabel saat startup; `false` → andalkan `npm run migrate` |
 | `GEMINI_API_KEY`   | `AIza...`                 | Kunci API Gemini. **Placeholder** → jalur Premium mengembalikan 502 + fallback |
-| `GEMINI_MODEL`     | `gemini-1.5-flash`        | Model Gemini yang dipakai                                         |
+| `GEMINI_MODEL`     | `gemini-3.8-flash`        | Model Gemini yang dipakai                                         |
 | `GEMINI_TIMEOUT_MS`| `8000`                    | Batas waktu panggilan Gemini (ms). Melewati → 504 + fallback       |
+| `CLOUDFLARE_ACCOUNT_ID` | *(isi sendiri)*     | Account ID Cloudflare untuk Workers AI (server-side)              |
+| `CLOUDFLARE_API_TOKEN` | *(isi sendiri)*       | Token Cloudflare Workers AI (server-side; jangan dibagikan/commit) |
+| `CLOUDFLARE_IMAGE_MODEL` | `@cf/black-forest-labs/flux-1-schnell` | Model gambar Workers AI |
+| `CLOUDFLARE_IMAGE_TIMEOUT_MS` | `90000`     | Batas waktu generate gambar (ms)                                   |
 | `DETIK_PER_REP`    | `3`                       | Estimasi detik/repetisi untuk hitung kalori gerakan berbasis set   |
 
 **Kredensial rahasia tidak pernah ditulis di kode** — hanya dari `.env`.
@@ -123,29 +130,42 @@ Prefix dasar: **`/api/v1`**. Format response konsisten:
 | `POST`   | `/api/v1/users`                   | Registrasi user baru (password di-hash)     | 201    | 400 (validasi), 409 (email)|
 | `POST`   | `/api/v1/users/login`             | **Login**: cocokkan kredensial dengan hash bcrypt (scope `withPassword`) | 200 | 400 (validasi), **401** (email/password salah) |
 | `GET`    | `/api/v1/users`                   | Daftar user: `?is_premium=&sort=&order=&limit=&offset=` | 200 | —        |
-| `GET`    | `/api/v1/users/:id`               | Detail user + workout log-nya               | 200    | 404                        |
+| `GET`    | `/api/v1/users/:id`               | Detail profil sendiri (Admin dapat melihat semua) + workout log ringkas | 200 | 401, 403, 404 |
 | `PUT`    | `/api/v1/users/:id`               | Update profil / **upgrade premium**         | 200    | 400, 404                   |
 | `DELETE` | `/api/v1/users/:id`               | Soft delete (paranoid)                       | 200    | 404, 409 (masih punya log) |
-| `GET`    | `/api/v1/users/:id/workout-logs`  | **Nested**: log latihan milik satu user      | 200    | 404                        |
+| `GET`    | `/api/v1/users/:id/workout-logs`  | **Nested**: log latihan sendiri (Admin dapat melihat semua) | 200 | 401, 403, 404 |
 
-> Field profil yang bisa diubah lewat `PUT /users/:id`: `username`, `nama`, `umur`,
-> `gender` (`male`/`female`), `berat_badan`, `tinggi_badan`, `is_premium`. Semua field
-> ini juga tersedia di **halaman Frontend** (modal profil).
+> Field profil yang bisa diubah user lewat `PUT /users/:id`: `username`, `nama`,
+> `umur`, `gender` (`male`/`female`), `berat_badan`, `tinggi_badan`, dan `tujuan_fitness`.
+> Hanya Admin yang boleh mengubah `role` atau `is_premium`; paket Premium dibeli melalui
+> endpoint pembayaran, bukan dengan mengedit profil.
 >
 > Login memakai **satu pesan 401** untuk email tak dikenal maupun password salah (tidak
 > membocorkan akun mana yang terdaftar), dicocokkan case-insensitive pada email, dan
 > responsnya tidak pernah memuat `password`.
 
+Riwayat workout dapat diurutkan berdasarkan tanggal, durasi sesi, atau kalori.
+Durasi yang tidak diinput langsung diestimasi dari set × repetisi × `DETIK_PER_REP`.
+Dashboard juga menampilkan estimasi target aktivitas mingguan dewasa: 150 menit
+aktivitas moderat, dikonversi memakai asumsi 3.5 MET dan berat badan; angka ini
+adalah acuan umum, bukan target medis personal.
+
 ### Exercises (`/api/v1/exercises`)
 
 | Method   | Path                     | Deskripsi                                            | Sukses | Error                     |
 |----------|--------------------------|------------------------------------------------------|--------|---------------------------|
-| `GET`    | `/api/v1/exercises`      | Daftar + filter `?kategori=&equipment=&body_part=&keyword=&sort=&order=&limit=&offset=` | 200 | — |
+| `GET`    | `/api/v1/exercises`      | Daftar + filter; opsional bearer token menampilkan media global dan media milik user saja | 200 | — |
+| `GET`    | `/api/v1/exercises/image-quota` | Sisa kuota gambar AI Premium (30/bulan, 5/hari; waktu UTC) | 200 | 401, 403 |
+| `POST`   | `/api/v1/exercises/:id/generate-image` | Buat atau ulang gambar statis pribadi (Premium; maksimal 30 sukses/bulan dan 5/hari) | 201 | 401, 403, 404, 429, 502/503/504 |
+| `GET`    | `/api/v1/exercises/:id/media/:mediaId/content` | Ambil gambar AI pribadi dengan autentikasi pemilik | 200 | 401, 404 |
 | `POST`   | `/api/v1/exercises`      | Tambah gerakan (master data Admin)                    | 201    | 400, 409 (nama kembar)     |
 | `PATCH`  | `/api/v1/exercises/:id`  | Update sebagian (tanpa default yang menyelinap)        | 200    | 400, 404                  |
 | `DELETE` | `/api/v1/exercises/:id`  | Hapus gerakan                                         | 200    | 404, 409 (masih dirujuk)   |
 
 > Tidak ada `GET /exercises/:id` — memanggilnya menghasilkan **405** dengan header `Allow: PATCH, DELETE`.
+>
+> Gambar pribadi hanya dihitung setelah berhasil; reservasi request yang gagal dibatalkan.
+> Media katalog Admin dibagikan ke pengguna dan diprioritaskan di atas gambar AI pribadi.
 
 ### Workout Logs (`/api/v1/workout-logs`)
 
@@ -159,16 +179,75 @@ Prefix dasar: **`/api/v1`**. Format response konsisten:
 
 | Method | Path                                | Deskripsi                                                        | Sukses | Error                          |
 |--------|-------------------------------------|-----------------------------------------------------------------|--------|--------------------------------|
-| `POST` | `/api/v1/recommendations/generate`  | Free → template DB (200). Premium → Gemini; upstream gagal → fallback | 200 | 400, 404 (user), **502/504** (upstream) |
+| `POST` | `/api/v1/recommendations/generate`  | Free → template DB standar. Premium → Gemini dengan pemetaan alat kustom, rencana 4/5 hari, dan katalog lokal yang hanya memakai alat terpilih; upstream gagal → fallback | 200 | 400 (alat/jumlah hari), 404 (user), **502/504** (upstream) |
+
+Untuk Premium, kirim `peralatan` sebagai daftar dipisahkan koma (contoh:
+`mesin lat pulldown, leg curl/extension, treadmill, matras`) dan
+`jumlah_hari` bernilai `4` atau `5`. Nama alat dinormalisasi ke katalog
+exercise; Free tetap menerima template standar dan tidak menggunakan pemetaan
+alat kustom.
+
+### Admin API (Tahap A)
+
+Admin menggunakan JWT terpisah dari status Premium:
+
+- `POST /api/v1/users/login` — mengembalikan `access_token`; refresh token hanya di HttpOnly cookie
+- `POST /api/v1/users/refresh` — rotasi refresh cookie dan memperbarui access token
+- `GET /api/v1/admin/dashboard`
+- `GET/PATCH/DELETE /api/v1/admin/users` (filter, soft-delete, restore, payment & workout history)
+- `GET/POST/PATCH/DELETE /api/v1/admin/equipments`
+- `GET/POST/PATCH/DELETE /api/v1/admin/exercises`
+- `POST /api/v1/admin/exercises/:id/generate-image` — generate gambar exercise via Cloudflare Workers AI; hasil disimpan sebagai media utama dan audit log
+- `GET/POST /api/v1/admin/exercises/:id/media` — lihat atau upload media
+- `GET/POST/PATCH/DELETE /api/v1/admin/pricing-plans`
+- `GET /api/v1/admin/audit-logs`
+
+Pengguna Premium dapat membuat contoh AI per gerakan dari halaman LOG. Hasilnya
+disimpan sebagai media pribadi dan hanya disertakan pada katalog untuk pemiliknya;
+media pribadi didahulukan daripada media global pada tampilan pemilik. Pengguna
+Free ditolak server dengan 403. Satu akun hanya dapat membuat satu gambar untuk
+setiap gerakan; permintaan berikutnya mengembalikan hasil yang sudah ada.
+Admin tetap dapat membuat atau mengunggah media global melalui Admin.
+
+Generate gambar dilakukan manual per gerakan (tidak ada generate massal). Isi `CLOUDFLARE_ACCOUNT_ID` dan
+`CLOUDFLARE_API_TOKEN` pada `.env` server; kredensial tidak pernah dikirim ke browser.
+Model default adalah `@cf/black-forest-labs/flux-1-schnell`. Hasil JPEG disimpan di
+`public/uploads/exercises/` dan dicatat sebagai media. Media utama yang siap akan
+ditampilkan di katalog contoh gerakan LOG dan popup workout terpandu; bila belum
+ada, aset demo statis tetap menjadi fallback. Tanpa konfigurasi endpoint
+mengembalikan 503. File disimpan di `public/uploads/exercises/` dengan URL acak;
+API mengisolasi media berdasarkan pemilik, tetapi URL file itu sendiri bukan
+mekanisme privasi kriptografis.
+
+Semua route `/api/v1/admin/*` membutuhkan `Authorization: Bearer <access_token>`
+dan role `admin`. Token tidak boleh dibuat dari `is_premium`.
+
+Migrasi database non-destructive untuk instalasi lama:
+
+```bash
+npm run migrate:phase-a
+```
+
+Untuk instalasi yang tabel `exercise_media`-nya sudah dibuat sebelum kepemilikan
+media diperkenalkan, jalankan migrasi non-destructive berikut. Migrasi ini juga
+mengizinkan riwayat gambar ulang dan memindahkan gambar AI pribadi lama keluar
+dari folder statis publik:
+
+```bash
+npm run migrate:exercise-media-owner
+```
 
 ### Payments (`/api/v1/payments`) — integrasi Midtrans (Snap)
 
 | Method | Path                            | Deskripsi                                                                 | Sukses | Error                                        |
 |--------|---------------------------------|---------------------------------------------------------------------------|--------|----------------------------------------------|
-| `POST` | `/api/v1/payments/transaction`  | Buat transaksi upgrade premium → `snap_token` + `redirect_url` (order_id `PREM-<user_id>-<ts>`) | 201    | 400 (validasi), 404 (user), 409 (sudah premium), **502** (Midtrans tak terjangkau), 503 (key kosong) |
+| `GET`  | `/api/v1/payments/plans`        | Daftar paket aktif untuk ditampilkan pada halaman Upgrade Premium         | 200    | 500 |
+| `POST` | `/api/v1/payments/transaction`  | Buat transaksi/renewal Premium untuk user dari JWT → `snap_token` + `redirect_url` | 201 | 400 (validasi), 404 (user/paket), **502** (Midtrans), 503 (key kosong) |
 | `POST` | `/api/v1/payments/notification` | **Webhook** Midtrans; verifikasi `signature_key` (SHA-512) → `settlement`/`capture` menaikkan `is_premium` (idempoten) | 200    | 400 (nominal/order_id), **403** (signature salah) |
 
-> Tidak ada method lain pada kedua path ini — `GET` menghasilkan **405** dengan header `Allow: POST`.
+`GET /payments/plans` bersifat publik karena hanya mengembalikan paket aktif.
+Endpoint transaksi membutuhkan JWT dan selalu menggunakan user dari token; bila
+Premium masih aktif, masa paket baru ditambahkan setelah expiry yang sedang berjalan.
 
 ### Info
 
@@ -182,42 +261,34 @@ Prefix dasar: **`/api/v1`**. Format response konsisten:
 
 Berkas di folder [`postman/`](./postman):
 
-- `workout-tracker.postman_collection.json` — **54 request** tersusun rapi per folder (00-Info s.d. **06-Payments**), **seluruhnya punya test**.
-- `local.postman_environment.json` — environment dengan `baseUrl`, `MIDTRANS_SERVER_KEY`, & `premiumAmount`.
+- `workout-tracker.postman_collection.json` — collection API berurutan, termasuk alur user/workout, refresh token, dan Admin CRUD.
+- `local.postman_environment.json` — environment lokal (`baseUrl`, akun Admin fixture, serta sakelar untuk integrasi eksternal).
 
 **Cara pakai:** Postman → **Import** → pilih kedua berkas → pilih environment
-*Workout Tracker - Local*. Pastikan server hidup (`npm start`), lalu **Runner**
-(Ikon ▶ "Run collection") untuk menjalankan seluruh rangkaian berurutan.
+*Workout Tracker - Local*. Pastikan MySQL Laragon aktif dan server berjalan
+(`npm run dev`), lalu jalankan **Runner** pada collection. Request menggunakan
+data uji dan membuat beberapa record; collection menghapus record CRUD sementara
+yang dibuatnya, tetapi tidak menghapus seluruh data database.
 
-Yang diuji otomatis (tab **Tests**):
+Environment menggunakan `http://localhost:3000`. Jika akun Admin fixture tidak
+ada di database, sesuaikan `adminEmail` dan `adminPassword` dengan akun lokal.
+Collection menyimpan access token hasil login dan menjalankan refresh melalui
+cookie HttpOnly. Request Admin mewarisi Bearer token tersebut.
 
-- **Code status**: 200, 201, 400, 404, 405, 409, serta 502/504 (jalur fallback Gemini).
-- **`baseUrl` variable**: satu titik konfigurasi untuk seluruh request.
-- **Variable chaining**: ID hasil `POST` (`userId`, `exerciseId`, `premiumExerciseId`,
-  `logId`, dst.) disimpan ke collection variable dan dipakai request berikutnya
-  (mis. `GET /users/:id` → `PUT` → buat log → hapus).
-- **Anti mass-assignment**: registrasi dikirim dengan body berisi `isAdmin:true` &
-  `is_premium:true`; test menegaskan `isAdmin` **tidak** muncul, `is_premium`
-  **dipaksa false**, dan `password` **tidak pernah** dibocorkan di response.
-- **Login (folder 01 - Users)**: `POST /users/login` diuji **200** (akun seed; response tanpa
-  `password`), **401** password salah, **401** email tidak terdaftar dengan **pesan identik**
-  (tidak membocorkan akun mana yang ada), **400** (email salah format + password kosong), dan
-  `GET /users/login` → **405** sebagai bukti rute `/login` terdaftar sebelum `/:id`.
-- **Kolom pivot**: reading `set`/`repetition` pada `workout_details` (via `detail.get("set")`).
-- **Bukti Butir 3 & 4 (request tambahan)**: `GET /workout-logs/statistik` **RAW vs `?mode=orm`**
-  (test membandingkan angka **identik** — parity dual-implementation), `GET /workout-logs/1`
-  (bukti **N+1**: cukup 1 query SELECT+JOIN, terlihat di log `[SQL]` server), dan `POST /users`
-  ber-**body JSON rusak** → 400 pesan aman (bukti **tidak membocorkan stack/SQL** ke klien).
-- **Webhook Midtrans (folder 06 - Payments)**: skenario **Free → Premium didemokan LOKAL** tanpa menyentuh
-  Midtrans — **Pre-request script (CryptoJS)** menghitung `signature_key = SHA512(order_id + status_code +
-  gross_amount + MIDTRANS_SERVER_KEY)` secara otomatis, jadi notifikasi `settlement` diterima (200) dan user
-  naik premium (terverifikasi via `GET /users/:id`). Uji lain: 400 (tanpa `user_id`), 404 (user tak ada),
-  405 (`GET /transaction`), 403 (signature palsu). Permintaan `transaction` sukses **201** hanya bila
-  `MIDTRANS_SERVER_KEY` diisi kunci sandbox asli; tanpa itu membalas **502** (test menerima keduanya).
+Integrasi berbiaya/bergantung pada file **tidak berjalan otomatis**:
 
-> Catatan: dengan `GEMINI_API_KEY` berupa placeholder, request Premium sengaja
-> membalas **502** (`UPSTREAM_ERROR`) + `fallback_database` — ini membuktikan
-> service tidak crash saat pihak ketiga gagal.
+- `runMidtransSandbox=true` hanya untuk membuat transaksi memakai **kunci Sandbox**.
+- `runPaymentWebhook=true` menjalankan simulasi settlement untuk transaksi yang
+  berhasil dibuat. Kunci di Environment Postman harus sama dengan
+  `MIDTRANS_SERVER_KEY` pada `.env`; jangan gunakan kunci Production untuk tes ini.
+- `runImageGeneration=true` memanggil Cloudflare Workers AI dan memerlukan
+  `CLOUDFLARE_ACCOUNT_ID` serta `CLOUDFLARE_API_TOKEN` di `.env`.
+- `runMediaUpload=true` menjalankan upload; pilih file secara manual pada request
+  di Postman terlebih dahulu.
+
+Sakelar tersebut default-nya `false`, jadi Runner standar tidak membuat transaksi
+Midtrans atau memanggil Cloudflare. Pengujian standar tetap mencakup status autentikasi,
+validasi, route Admin, serta penolakan signature webhook yang tidak valid.
 
 ---
 
@@ -271,7 +342,7 @@ UI berada di `/app`.
 |----------------------|----------------------------------------------------------------------------------|
 | **Auth** (sebelum masuk) | `POST /users/login` (tab MASUK), `POST /users` (tab DAFTAR), lalu `GET /users/:id` |
 | **Home** `#/home`    | `GET /users/:id` (log ikut terbawa) — streak, statistik, weekly activity, body metrics, recent sessions + **toggle dark/light** |
-| **Log** `#/log`      | `GET /exercises` (filter equipment & bagian tubuh), `POST /exercises` (mode CUSTOM), `POST /workout-logs` |
+| **Log** `#/log`      | `GET /exercises` (pencarian kata kunci + filter equipment & bagian tubuh, 20 hasil per halaman), `POST /exercises` (mode CUSTOM), `POST /workout-logs` |
 | **AI Coach** `#/coach` | `POST /recommendations/generate` (Free = template DB, Premium = Gemini + fallback 502/504) |
 | **Progress** `#/progress` | Statistik dan riwayat sesi dengan filter tanggal, gerakan, equipment & bagian tubuh serta pagination |
 | **Profil** (tombol kanan atas) | `PUT /users/:id` — username, gender (male/female), umur, berat & tinggi badan |
@@ -286,6 +357,10 @@ Catatan implementasi frontend:
   karena service ini belum memakai JWT; `#btnLogout` menghapusnya.
 - Grid gerakan mendukung **multi-select**: satu klik “LOG” = satu sesi berisi semua gerakan
   yang dipilih (relasi N:M lewat `workout_details`).
+- Katalog gerakan dimulai dengan 20 hasil dan mendukung pencarian nama serta tombol
+  “LIHAT LEBIH BANYAK”; daftar tidak menampilkan seluruh katalog sekaligus.
+- Timer sesi di halaman LOG menyediakan fase **EXERCISE** dan **BREAK**, durasi yang bisa
+  diatur (1–3600 detik), serta kontrol mulai/jeda dan reset.
 - Kolom beban (`WEIGHT (KG)`) tidak ada di skema service, maka dikirim sebagai `catatan`
   sesi, mis. `"@ 8kg"`.
 - Semua teks yang disisipkan ke DOM melewati `esc()` (anti XSS), dan error backend
@@ -319,7 +394,8 @@ const DEMO_ASSETS = {
 Catatan implementasi:
 
 - Tipe media ditebak dari ekstensi: `mp4/webm/mov` dirender sebagai
-  `<video controls autoplay muted loop playsinline>`, lainnya sebagai `<img>` (GIF).
+  `<video controls autoplay muted loop playsinline>`, GIF dan gambar lain dirender
+  sebagai `<img>`.
 - Pratinjau mengikuti kartu yang dipilih / yang sedang mendapat fokus keyboard, dan
   juga nama yang sedang diketik saat mode CUSTOM aktif.
 - Token async terpisah untuk rak dan modal, sehingga hasil probe lama tidak menimpa
@@ -327,6 +403,8 @@ Catatan implementasi:
 - `public/assets/demo/_sample-squat.svg` hanyalah animasi contoh (placeholder) untuk
   membuktikan jalur render bekerja — hapus entri `squat` di `DEMO_ASSETS` begitu GIF
   gerakan yang sebenarnya dimasukkan.
+- `premium-muscle-up.svg` dan `premium-dragon-flag.svg` adalah ilustrasi preview
+  sementara untuk dua gerakan premium seeded; keduanya bukan panduan teknik gerakan.
 
 ---
 

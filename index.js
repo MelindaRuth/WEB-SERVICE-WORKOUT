@@ -10,6 +10,7 @@ require("dotenv").config();
 
 const express = require("express");
 const path = require("path");
+const cookieParser = require("cookie-parser");
 const app = express();
 
 const logger = require("./src/middlewares/logger");
@@ -21,6 +22,7 @@ const {
   workoutLogRouter,
   recommendationRouter,
   paymentRouter,
+  adminRouter,
 } = require("./src/routes");
 const { testConnection, syncDatabase } = require("./src/config/database");
 
@@ -30,6 +32,7 @@ const port = Number(process.env.PORT) || 3000;
 /* 1. MIDDLEWARE GLOBAL (urutan penting: dari atas ke bawah)           */
 /* ------------------------------------------------------------------ */
 app.use(express.json()); // req.body dari application/json
+app.use(cookieParser());
 app.use(express.urlencoded({ extended: true })); // form urlencoded
 app.use(logger); // catat method/path/status/durasi
 
@@ -49,8 +52,10 @@ app.get("/", (req, res) =>
       "/api/v1/workout-logs/:id",
       "/api/v1/workout-logs/statistik",
       "/api/v1/recommendations/generate",
+      "/api/v1/payments/plans",
       "/api/v1/payments/transaction",
       "/api/v1/payments/notification",
+      "/api/v1/admin/dashboard",
     ],
   })
 );
@@ -60,6 +65,7 @@ app.use("/api/v1/exercises", exerciseRouter);
 app.use("/api/v1/workout-logs", workoutLogRouter);
 app.use("/api/v1/recommendations", recommendationRouter);
 app.use("/api/v1/payments", paymentRouter);
+app.use("/api/v1/admin", adminRouter);
 
 /* ------------------------------------------------------------------ */
 /* 2b. FRONTEND (halaman HTML/JS/CSS)                                  */

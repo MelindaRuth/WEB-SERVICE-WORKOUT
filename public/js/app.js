@@ -26,10 +26,35 @@ const state = {
   logs: [], // ringkasan: { id, tanggal, total_kalori, catatan }
   details: {}, // logId -> log lengkap (dengan exercises + kolom pivot)
   exercises: [],
-  exerciseFilters: { equipment: "", body_part: "" },
-  history: { from: "", to: "", keyword: "", equipment: "", body_part: "", offset: 0 },
-  draft: { selectedIds: [], previewId: null, custom: false, namaCustom: "", set: 3, rep: 12, unit: "reps", weight: "" },
-  coach: { durasi: 20, peralatan: ["Dumbbell"], note: "", result: null, error: null },
+  exerciseCache: {},
+  exerciseFilters: { equipment: "", body_part: "", kategori: "", keyword: "", sort: "nama_latihan", order: "asc" },
+  exerciseQueryKey: null,
+  exerciseTotal: 0,
+  exerciseRequest: 0,
+  history: { from: "", to: "", keyword: "", equipment: "", body_part: "", sort: "tanggal", order: "desc", offset: 0 },
+  draft: {
+    selectedIds: [],
+    exercisePlans: {},
+    previewId: null,
+    custom: false,
+    namaCustom: "",
+    customPlan: { sets: 3, target: 12, rest: 60 },
+    weight: "",
+  },
+  workoutTimer: {
+    active: false,
+    phase: "exercise",
+    remaining: 30,
+    running: false,
+    started: false,
+    endsAt: null,
+    currentIndex: 0,
+    currentSet: 1,
+    waiting: false,
+    saving: false,
+    plan: [],
+  },
+  coach: { durasi: 20, jumlahHari: 4, peralatan: [], customEquipment: "", goal: "", note: "", result: null, error: null },
 };
 
 const esc = (s) =>
@@ -40,6 +65,9 @@ const toISO = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDat
 const todayISO = () => toISO(new Date());
 const parseISO = (s) => new Date(`${String(s).slice(0, 10)}T00:00:00`);
 const addDays = (d, n) => new Date(d.getTime() + n * 86400000);
+const isPremiumActive = (user = state.user) =>
+  Boolean(user?.is_premium) &&
+  (!user.premium_expires_at || new Date(user.premium_expires_at) > new Date());
 
 const DAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -82,6 +110,7 @@ const detailLabel = (d) => {
   const pivot = d.WorkoutDetail || d.workout_detail || {};
   const set = num(pivot.set, 1);
   if (pivot.repetition) return `${set} × ${pivot.repetition} reps`;
+  if (pivot.durasi_detik) return `${set} × ${pivot.durasi_detik} detik`;
   if (pivot.durasi_menit) return `${set} × ${pivot.durasi_menit} menit`;
   return `${set} set`;
 };
@@ -126,6 +155,12 @@ const currentTheme = () => localStorage.getItem(LS.theme) || "dark"; // default:
 
 function bindShell() {
   $("#btnTheme").addEventListener("click", toggleTheme);
+  $("#btnSidebar").addEventListener("click", () => setSidebarOpen(true));
+  $("#btnSidebarClose").addEventListener("click", () => setSidebarOpen(false));
+  $("#sidebarOverlay").addEventListener("click", () => setSidebarOpen(false));
+  $$("#desktopSidebar .nav-item").forEach((link) =>
+    link.addEventListener("click", () => setSidebarOpen(false))
+  );
 
   // Satu listener untuk semua aset demo: kalau file belum ada (404), coba
   // ekstensi berikutnya dari daftar kandidat, lalu jatuh ke placeholder.
@@ -139,26 +174,80 @@ function bindShell() {
   );
 }
 
+function setSidebarOpen(open) {
+  const sidebar = $("#desktopSidebar");
+  const overlay = $("#sidebarOverlay");
+  const button = $("#btnSidebar");
+  sidebar.classList.toggle("is-open", open);
+  overlay.hidden = !open;
+  document.body.classList.toggle("sidebar-open", open);
+  button.setAttribute("aria-expanded", String(open));
+}
+
+let deferredPwaInstall = null;
+
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  deferredPwaInstall = event;
+  const installButton = $("#btnPwaInstall");
+  if (installButton) installButton.hidden = false;
+  toast("FITAI siap dipasang sebagai aplikasi");
+});
+
+window.addEventListener("appinstalled", () => {
+  deferredPwaInstall = null;
+  const installButton = $("#btnPwaInstall");
+  if (installButton) installButton.hidden = true;
+  toast("FITAI berhasil dipasang ✅");
+});
+
+$("#btnPwaInstall")?.addEventListener("click", async () => {
+  if (!deferredPwaInstall) return;
+  await deferredPwaInstall.prompt();
+  await deferredPwaInstall.userChoice;
+  deferredPwaInstall = null;
+  $("#btnPwaInstall").hidden = true;
+});
+
+$("#btnPwaUpdate")?.addEventListener("click", () => {
+  navigator.serviceWorker.getRegistration().then((registration) => {
+    registration?.waiting?.postMessage({ type: "SKIP_WAITING" });
+  });
+});
+
+navigator.serviceWorker?.addEventListener("controllerchange", () => window.location.reload());
+
 function updateTopbar() {
   if (!state.user) return;
   $("#avatarLetter").textContent = (state.user.username || state.user.nama || "F").slice(0, 1).toUpperCase();
   $("#topStreak").textContent = hitungStreak(state.logs);
+  $$(".admin-only").forEach((item) => {
+    item.hidden = state.user.role !== "admin";
+  });
 }
 
 /* ==================================================================== */
 /* 3. ROUTER                                                             */
 /* ==================================================================== */
 
-const ROUTES = { home: renderHome, log: renderLog, coach: renderCoach, progress: renderProgress };
+const ROUTES = {
+  home: renderHome,
+  log: renderLog,
+  coach: renderCoach,
+  progress: renderProgress,
+  admin: renderAdmin,
+};
 
 const currentRoute = () => {
   const raw = (location.hash || "#/home").replace(/^#\/?/, "").split("?")[0];
-  return ROUTES[raw] ? raw : "home";
+  const routeName = raw.startsWith("admin/") ? "admin" : raw;
+  return ROUTES[routeName] ? routeName : "home";
 };
 
 async function renderRoute() {
   const route = currentRoute();
   $$("#bottomnav .nav-item").forEach((a) => a.classList.toggle("active", a.dataset.route === route));
+  $$("#desktopSidebar .nav-item").forEach((a) => a.classList.toggle("active", a.dataset.route === route));
   const app = $("#app");
   app.innerHTML = spinnerBlock();
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -181,6 +270,7 @@ async function loadUser(id) {
   state.logs = res.data.workout_logs || [];
   state.details = {};
   $("#bottomnav").hidden = false;
+  $("#btnSidebar").hidden = false;
   updateTopbar();
 }
 
@@ -255,6 +345,8 @@ function alertAuth(pesan, jenis = "danger") {
 
 function renderAuth(message, tab = "login") {
   $("#bottomnav").hidden = true;
+  $("#btnSidebar").hidden = true;
+  setSidebarOpen(false);
   const app = $("#app");
   app.innerHTML = `
     <div class="fit-auth">
@@ -432,16 +524,22 @@ async function masukUser(id) {
   // Draft LOG & hasil coach milik akun sebelumnya tidak boleh ikut ke akun baru.
   state.draft = {
     selectedIds: [],
+    exercisePlans: {},
     previewId: null,
     custom: false,
     namaCustom: "",
-    set: 3,
-    rep: 12,
-    unit: "reps",
+    customPlan: { sets: 3, target: 12, rest: 60 },
     weight: "",
   };
-  state.coach.result = null;
-  state.coach.error = null;
+  state.coach = {
+    durasi: 20,
+    jumlahHari: 4,
+    peralatan: [],
+    customEquipment: "",
+    note: "",
+    result: null,
+    error: null,
+  };
   await loadUser(id);
   location.hash = "#/home";
   await renderRoute();
@@ -454,6 +552,7 @@ async function masukUser(id) {
 
 async function renderHome(app) {
   const u = state.user;
+  const activePlans = u.role === "user" ? await api.listActivePricingPlans() : { data: [] };
   const today = todayISO();
   const nama = (u.username || u.nama || "athlete").toUpperCase();
 
@@ -462,6 +561,9 @@ async function renderHome(app) {
   const hariAktif = new Set(state.logs.map((l) => String(l.tanggal).slice(0, 10)));
   const thisWeek = tujuhHari.filter((d) => hariAktif.has(d)).length;
   const kaloriHariIni = logsOnDate(today).reduce((s, l) => s + num(l.total_kalori), 0);
+  const caloriesLastSevenDays = state.logs
+    .filter((log) => tujuhHari.includes(String(log.tanggal).slice(0, 10)))
+    .reduce((sum, log) => sum + num(log.total_kalori), 0);
 
   const groups = groupByDate(state.logs).slice(0, 3);
   for (const g of groups) {
@@ -471,6 +573,10 @@ async function renderHome(app) {
   const berat = num(u.berat_badan);
   const tinggi = num(u.tinggi_badan);
   const umur = num(u.umur);
+  const weeklyActivityTarget = umur >= 18 && berat > 0 ? Math.round(3.5 * berat * (150 / 60)) : 0;
+  const weeklyActivityProgress = weeklyActivityTarget
+    ? Math.min((caloriesLastSevenDays / weeklyActivityTarget) * 100, 100)
+    : 0;
 
   app.innerHTML = `
     <section class="fit-hero">
@@ -514,6 +620,16 @@ async function renderHome(app) {
       </div>
     </div>
 
+    ${u.role === "user" ? `<section class="fit-card mt-3">
+      <p class="fit-mono mb-1">ESTIMASI AKTIVITAS 7 HARI</p>
+      ${weeklyActivityTarget ? `<div class="d-flex justify-content-between align-items-baseline">
+        <strong>${Math.round(caloriesLastSevenDays)} / ${weeklyActivityTarget} kcal</strong>
+        <span class="fit-mono">${Math.round(weeklyActivityProgress)}%</span>
+      </div>
+      <div class="fit-bar mt-2"><span style="width:${weeklyActivityProgress}%"></span></div>
+      <p class="fit-mono mt-2 mb-0" style="font-size:.62rem">Acuan umum dewasa: 150 menit aktivitas moderat/minggu (asumsi 3.5 MET; kcal = MET × berat × jam). Estimasi log dan bukan target medis personal.</p>` : `<p class="fit-mono mb-0">Target estimasi umum hanya ditampilkan untuk pengguna dewasa dengan berat badan terisi. Total kcal latihan tetap tersedia di Progress.</p>`}
+    </section>` : ""}
+
     <h2 class="fit-section-title">Weekly Activity</h2>
     <div class="fit-week-grid">
       ${tujuhHari
@@ -543,8 +659,17 @@ async function renderHome(app) {
       </div>
     </div>
     <p class="fit-mono mt-2" style="font-size:.65rem">
-      ${u.gender ? `GENDER: ${esc(u.gender).toUpperCase()}` : "GENDER: BELUM DIISI"} · UMUR: ${umur || "—"} · ${u.is_premium ? "PREMIUM ✦" : "FREE"}
+      ${u.gender ? `GENDER: ${esc(u.gender).toUpperCase()}` : "GENDER: BELUM DIISI"} · UMUR: ${umur || "—"} · ${u.is_premium ? `PREMIUM ✦${u.premium_expires_at ? ` · BERAKHIR ${esc(String(u.premium_expires_at).slice(0, 10))}` : ""}` : "FREE"}
     </p>
+
+    ${u.role === "user" ? `<section class="fit-card mt-3">
+      <p class="fit-mono mb-1">${u.is_premium ? "PERPANJANG PREMIUM" : "UPGRADE KE PREMIUM"}</p>
+      <p class="mb-2">${u.is_premium ? "Perpanjangan akan ditambahkan setelah masa aktif yang sedang berjalan." : "Buka rekomendasi AI dan pemetaan equipment custom."}</p>
+      ${activePlans.data.length ? `<div class="d-flex flex-wrap gap-2">
+        <select id="premiumPlanSelect" class="form-select fit-input flex-fill">${activePlans.data.map((plan) => `<option value="${plan.id}">${esc(plan.name)} · Rp${num(plan.price)} · ${num(plan.duration_days)} hari</option>`).join("")}</select>
+        <button class="btn fit-btn-primary" id="btnSubscribe">${u.is_premium ? "PERPANJANG" : "PILIH PAKET"}</button>
+      </div>` : `<p class="fit-mono mb-0">Belum ada paket aktif.</p>`}
+    </section>` : ""}
 
     <h2 class="fit-section-title">Recent Sessions</h2>
     <div id="homeRecent">
@@ -578,7 +703,26 @@ async function renderHome(app) {
     </div>`;
 
   $$(".fit-theme-opt").forEach((b) => b.addEventListener("click", () => applyTheme(b.dataset.theme)));
+  $("#btnSubscribe")?.addEventListener("click", startPremiumCheckout);
   applyTheme(currentTheme());
+}
+
+async function startPremiumCheckout() {
+  const button = $("#btnSubscribe");
+  if (!button) return;
+  button.disabled = true;
+  const originalLabel = button.textContent;
+  button.textContent = "MEMBUAT TRANSAKSI…";
+  try {
+    const planId = Number($("#premiumPlanSelect").value);
+    const result = await api.createPaymentTransaction(planId);
+    if (!result.data?.redirect_url) throw new Error("URL pembayaran tidak diterima dari Midtrans");
+    window.location.assign(result.data.redirect_url);
+  } catch (err) {
+    toast(err.message, "danger");
+    button.disabled = false;
+    button.textContent = originalLabel;
+  }
 }
 
 /* ==================================================================== */
@@ -624,7 +768,10 @@ function previewDemo() {
   const d = state.draft;
   if (d.custom) return { id: null, nama_latihan: d.namaCustom || "" };
   const id = d.previewId ?? d.selectedIds[d.selectedIds.length - 1];
-  return state.exercises.find((e) => e.id === Number(id)) || state.exercises[0] || null;
+  return state.exercises.find((e) => e.id === Number(id))
+    || state.exerciseCache[id]
+    || state.exercises[0]
+    || null;
 }
 
 function templateDemoHead(nama) {
@@ -657,7 +804,15 @@ async function perbaruiDemoPanel() {
   if (!panel) return;
   const nama = previewDemo()?.nama_latihan || "";
   const token = ++demoPanelToken;
-  const media = await isiDemo(nama);
+  let media;
+  try {
+    media = await isiDemo(nama, { exercise: previewDemo() });
+  } catch (error) {
+    if (token !== demoPanelToken || $("#demoPanel") !== panel) return;
+    panel.innerHTML = `${templateDemoHead(nama)}${templateDemoLoadError(nama)}`;
+    toast(error.message || "Gagal memuat media gerakan.", "danger");
+    return;
+  }
   // Abaikan hasil lama bila pengguna sudah pindah pilihan / pindah halaman.
   if (token !== demoPanelToken || $("#demoPanel") !== panel) return;
   panel.innerHTML = `${templateDemoHead(nama)}${media}`;
@@ -719,7 +874,15 @@ async function bukaDemoModal(ex) {
   demoModalInstance.show();
 
   const token = ++demoModalToken;
-  const media = await isiDemo(nama, { besar: true });
+  let media;
+  try {
+    media = await isiDemo(nama, { besar: true, exercise: ex });
+  } catch (error) {
+    if (token !== demoModalToken) return;
+    $("#modalDemoBody").innerHTML = templateModalDemo(nama, templateDemoLoadError(nama));
+    toast(error.message || "Gagal memuat media gerakan.", "danger");
+    return;
+  }
   // Token khusus modal: hasil lama dibuang hanya bila modal sudah dibuka lagi.
   if (token !== demoModalToken) return;
   $("#modalDemoBody").innerHTML = templateModalDemo(nama, media);
@@ -732,8 +895,13 @@ function bindDemoModal() {
 
     if (state.draft.selectedIds.includes(id)) {
       state.draft.selectedIds = state.draft.selectedIds.filter((x) => x !== id);
+      delete state.draft.exercisePlans[id];
     } else {
       state.draft.selectedIds = [...state.draft.selectedIds, id];
+      const exercise = state.exerciseCache[id] || state.exercises.find((item) => item.id === id);
+      state.draft.exercisePlans[id] = exercise?.mode_latihan === "timed"
+        ? { sets: 4, target: 30, rest: 60 }
+        : { sets: 3, target: 12, rest: 60 };
       state.draft.previewId = id;
       state.draft.custom = false; // kembalikan katalog agar pilihan terlihat
     }
@@ -743,10 +911,292 @@ function bindDemoModal() {
   });
 }
 
+let workoutTimerInterval = null;
+
+const durasiTimer = (seconds) => `${pad(Math.floor(seconds / 60))}:${pad(seconds % 60)}`;
+
+const exerciseTimer = () => {
+  const timer = state.workoutTimer;
+  return timer.plan[timer.currentIndex];
+};
+
+function renderWorkoutTimer() {
+  const timer = state.workoutTimer;
+  if (!timer.active) return;
+  const exercise = exerciseTimer();
+  const phase = $("#guidedWorkoutPhase");
+  if (!exercise || !phase) return;
+  const isRest = timer.phase === "break";
+  const isTimed = exercise.mode === "timed";
+  const finalSet = timer.currentSet >= exercise.sets;
+  const lastExercise = timer.currentIndex === timer.plan.length - 1;
+  const stepText = isRest
+    ? finalSet
+      ? lastExercise ? "SESI SELESAI" : `BERIKUTNYA: ${timer.plan[timer.currentIndex + 1].name}`
+      : `SET ${timer.currentSet + 1} / ${exercise.sets}`
+    : `SET ${timer.currentSet} / ${exercise.sets}`;
+
+  $("#guidedWorkoutLabel").textContent = exercise.name;
+  $("#guidedWorkoutPhase").textContent = isRest ? "ISTIRAHAT" : isTimed ? "GERAKAN · TIMER" : "GERAKAN · REPETISI";
+  $("#guidedWorkoutProgress").textContent = `${timer.currentIndex + 1} / ${timer.plan.length} GERAKAN · ${stepText}`;
+  $("#guidedWorkoutDisplay").textContent = isRest
+    ? durasiTimer(timer.remaining)
+    : isTimed
+      ? durasiTimer(timer.running || timer.waiting ? timer.remaining : exercise.target)
+      : `${exercise.target} REP`;
+  $("#guidedWorkoutStatus").textContent = isRest
+    ? timer.running ? "ISTIRAHAT BERJALAN" : timer.waiting ? "ISTIRAHAT SELESAI · LANJUTKAN" : "ISTIRAHAT"
+    : isTimed
+      ? timer.running ? "TIMER BERJALAN" : timer.waiting ? "WAKTU SET SELESAI" : "TEKAN SAAT SIAP"
+      : "SELESAIKAN REPETISI, LALU TANDAI SET";
+
+  const action = $("#btnGuidedAction");
+  action.hidden = isRest || isTimed;
+  action.disabled = timer.running || timer.waiting;
+  action.textContent = "SET SELESAI · MULAI ISTIRAHAT";
+
+  const start = $("#btnGuidedStart");
+  start.hidden = isRest || !isTimed || timer.running || timer.waiting || timer.started;
+  start.textContent = "MULAI TIMER SET";
+
+  const advance = $("#btnGuidedAdvance");
+  advance.hidden = !timer.waiting;
+  advance.disabled = !timer.waiting || timer.saving;
+  advance.textContent = timer.saving ? "MENYIMPAN LOG…" : isRest
+    ? finalSet
+      ? lastExercise ? "SELESAI & SIMPAN LOG" : `LANJUT · ${timer.plan[timer.currentIndex + 1].name}`
+      : `LANJUT KE SET ${timer.currentSet + 1}`
+    : "MULAI ISTIRAHAT";
+  $("#btnGuidedPause").hidden = timer.waiting || !timer.started;
+  $("#btnGuidedPause").textContent = timer.running ? "JEDA" : "LANJUTKAN TIMER";
+  $("#btnGuidedCancel").disabled = timer.saving;
+  $("#btnGuidedClose").disabled = timer.saving;
+}
+
+async function muatDemoLatihanTerpandu() {
+  const exercise = exerciseTimer();
+  const container = $("#guidedWorkoutDemo");
+  if (!exercise || !container) return;
+  const token = `${exercise.id ?? "custom"}-${exercise.name}`;
+  if (container.dataset.exercise === token) return;
+  container.dataset.exercise = token;
+  container.innerHTML = templateDemoLoading();
+  const media = await isiDemo(exercise.name, { besar: true, exercise });
+  if (container.dataset.exercise === token && state.workoutTimer.active) container.innerHTML = media;
+}
+
+function bukaWorkoutTerpandu() {
+  const modalElement = $("#guidedWorkoutModal");
+  if (!modalElement) return;
+  bootstrap.Modal.getOrCreateInstance(modalElement, { backdrop: "static", keyboard: false }).show();
+  renderWorkoutTimer();
+  muatDemoLatihanTerpandu();
+}
+
+function hentikanTimerWorkout() {
+  if (workoutTimerInterval) clearInterval(workoutTimerInterval);
+  workoutTimerInterval = null;
+}
+
+function perbaruiTimerWorkout() {
+  const timer = state.workoutTimer;
+  if (!timer.running || !timer.endsAt) return;
+  timer.remaining = Math.max(0, Math.ceil((timer.endsAt - Date.now()) / 1000));
+  if (timer.remaining === 0) {
+    timer.running = false;
+    timer.endsAt = null;
+    timer.waiting = true;
+    hentikanTimerWorkout();
+    toast(timer.phase === "exercise" ? "Waktu set selesai 💪" : "Waktu istirahat selesai 🔥", "info");
+  }
+  renderWorkoutTimer();
+}
+
+function mulaiFaseWorkout(phase) {
+  const timer = state.workoutTimer;
+  timer.phase = phase;
+  timer.waiting = false;
+  timer.saving = false;
+  timer.remaining = phase === "exercise" ? exerciseTimer().target : exerciseTimer().rest;
+  timer.running = true;
+  timer.started = true;
+  timer.endsAt = Date.now() + timer.remaining * 1000;
+  hentikanTimerWorkout();
+  workoutTimerInterval = setInterval(perbaruiTimerWorkout, 250);
+  renderWorkoutTimer();
+}
+
+function mulaiAtauJedaTimer() {
+  const timer = state.workoutTimer;
+  if (!timer.active || timer.waiting) return;
+  if (timer.running) {
+    perbaruiTimerWorkout();
+    if (!timer.running) return;
+    timer.running = false;
+    timer.endsAt = null;
+    hentikanTimerWorkout();
+    renderWorkoutTimer();
+    return;
+  }
+
+  timer.running = true;
+  timer.started = true;
+  timer.endsAt = Date.now() + timer.remaining * 1000;
+  hentikanTimerWorkout();
+  workoutTimerInterval = setInterval(perbaruiTimerWorkout, 250);
+  renderWorkoutTimer();
+}
+
+function mulaiTimerSet() {
+  const timer = state.workoutTimer;
+  if (!timer.active || timer.phase !== "exercise" || exerciseTimer().mode !== "timed" || timer.waiting) return;
+  mulaiAtauJedaTimer();
+}
+
+function tandaiSetSelesai(app) {
+  const timer = state.workoutTimer;
+  if (!timer.active || timer.phase !== "exercise" || timer.running || timer.waiting) return;
+  mulaiFaseWorkout("break");
+}
+
+function mulaiLatihanWorkout(app) {
+  const draft = state.draft;
+  const timer = state.workoutTimer;
+  const plan = draft.selectedIds
+    .map((id) => state.exerciseCache[id] || state.exercises.find((exercise) => exercise.id === id))
+    .filter(Boolean)
+    .map((exercise) => {
+      const defaults = exercise.mode_latihan === "timed"
+        ? { sets: 4, target: 30, rest: 60 }
+        : { sets: 3, target: 12, rest: 60 };
+      return {
+        id: exercise.id,
+        name: exercise.nama_latihan,
+        mode: exercise.mode_latihan === "timed" ? "timed" : "repetition",
+        media: exercise.media,
+        ...defaults,
+        ...(draft.exercisePlans[exercise.id] || {}),
+      };
+    });
+
+  if (draft.custom) {
+    const name = draft.namaCustom.trim();
+    if (name.length < 3) {
+      $("#logError").textContent = "Nama gerakan custom minimal 3 karakter";
+      return;
+    }
+    plan.push({ id: null, name, mode: "repetition", ...draft.customPlan });
+  }
+  if (!plan.length) {
+    $("#logError").textContent = "Pilih gerakan untuk membuat rencana latihan";
+    return;
+  }
+
+  $("#logError").textContent = "";
+  timer.plan = plan;
+  timer.currentIndex = 0;
+  timer.currentSet = 1;
+  timer.active = true;
+  timer.phase = "exercise";
+  timer.running = false;
+  timer.started = false;
+  timer.waiting = false;
+  timer.remaining = plan[0].target;
+  renderLog(app);
+  bukaWorkoutTerpandu();
+}
+
+function lanjutWorkout(app) {
+  const timer = state.workoutTimer;
+  if (!timer.active || timer.running || !timer.waiting) return;
+  if (timer.phase === "exercise") {
+    mulaiFaseWorkout("break");
+    return;
+  }
+  const exercise = exerciseTimer();
+  if (timer.currentSet >= exercise.sets && timer.currentIndex === timer.plan.length - 1) {
+    simpanLog(app);
+    return;
+  }
+  timer.waiting = false;
+  timer.running = false;
+  timer.started = false;
+  timer.endsAt = null;
+  if (timer.currentSet < exercise.sets) {
+    timer.currentSet += 1;
+  } else if (timer.currentIndex < timer.plan.length - 1) {
+    timer.currentIndex += 1;
+    timer.currentSet = 1;
+    muatDemoLatihanTerpandu();
+  }
+  timer.phase = "exercise";
+  timer.started = false;
+  timer.remaining = exerciseTimer().target;
+  renderWorkoutTimer();
+}
+
+async function buatContohAI(exerciseId, button, app, regenerate = false) {
+  const exercise = state.exerciseCache[exerciseId] || state.exercises.find((item) => item.id === exerciseId);
+  if (!exercise || !isPremiumActive()) return;
+  button.disabled = true;
+  button.textContent = "MEMBUAT…";
+  try {
+    if (regenerate) {
+      const quota = (await api.getPersonalImageQuota()).data;
+      const confirmation = `Buat ulang gambar ${exercise.nama_latihan}?\n\nSisa kuota: ${quota.dailyRemaining}/${quota.dailyLimit} hari ini dan ${quota.monthlyRemaining}/${quota.monthlyLimit} bulan ini.\nGambar lama tetap digunakan jika pembuatan gagal.`;
+      if (!window.confirm(confirmation)) {
+        button.disabled = false;
+        button.textContent = "BUAT ULANG AI";
+        return;
+      }
+    }
+    await api.generatePersonalExerciseImage(exerciseId, {
+      prompt: `Ilustrasi edukatif profesional untuk memperjelas teknik ${exercise.nama_latihan}; tampilkan posisi tubuh dan gerakan dengan jelas, anatomi proporsional, latar bersih, tanpa teks atau watermark`,
+      is_primary: true,
+    });
+    state.exerciseQueryKey = null;
+    await renderLog(app);
+    toast("Contoh AI pribadi berhasil dibuat ✅");
+  } catch (err) {
+    button.disabled = false;
+    button.textContent = regenerate ? "BUAT ULANG AI" : "BUAT CONTOH AI";
+    toast(err.message || "Gagal membuat contoh AI", "danger");
+  }
+}
+
+function batalkanWorkoutTerpandu() {
+  const timer = state.workoutTimer;
+  timer.active = false;
+  timer.running = false;
+  timer.started = false;
+  timer.waiting = false;
+  timer.saving = false;
+  timer.endsAt = null;
+  timer.plan = [];
+  timer.currentIndex = 0;
+  timer.currentSet = 1;
+  hentikanTimerWorkout();
+  bootstrap.Modal.getInstance($("#guidedWorkoutModal"))?.hide();
+  toast("Sesi dibatalkan. Rencana latihan tetap tersimpan.", "info");
+  renderRoute();
+}
+
+const kunciQueryLatihan = () =>
+  JSON.stringify([state.exerciseFilters.keyword, state.exerciseFilters.equipment, state.exerciseFilters.body_part, state.exerciseFilters.kategori, state.exerciseFilters.sort, state.exerciseFilters.order]);
+
 async function renderLog(app) {
   const d = state.draft;
-  const res = await api.listExercises({ limit: 100, ...state.exerciseFilters });
-  state.exercises = res.data;
+  const timer = state.workoutTimer;
+  const queryKey = kunciQueryLatihan();
+  if (queryKey !== state.exerciseQueryKey) {
+    const requestId = ++state.exerciseRequest;
+    const res = await api.listExercises({ limit: 100, offset: 0, ...state.exerciseFilters });
+    if (requestId !== state.exerciseRequest) return;
+    state.exercises = res.data;
+    res.data.forEach((exercise) => { state.exerciseCache[exercise.id] = exercise; });
+    state.exerciseTotal = res.total;
+    state.exerciseQueryKey = queryKey;
+  }
 
   const today = todayISO();
   const groupsToday = groupByDate(state.logs.filter((l) => String(l.tanggal).slice(0, 10) === today));
@@ -754,6 +1204,47 @@ async function renderLog(app) {
     g.exercises = (await Promise.all(g.logs.map((l) => logDetail(l.id)))).flatMap((x) => x.exercises || []);
   }
   const jumlahHariIni = groupsToday.reduce((s, g) => s + g.exercises.length, 0);
+  const selectedExercises = d.selectedIds
+    .map((id) => state.exerciseCache[id] || state.exercises.find((exercise) => exercise.id === id))
+    .filter(Boolean);
+  const selectedCount = selectedExercises.length + (d.custom ? 1 : 0);
+  const planReady = selectedCount > 0 && (!d.custom || d.namaCustom.trim().length >= 3);
+  const planSettings = (exercise) => {
+    const defaults = exercise.mode_latihan === "timed"
+      ? { sets: 4, target: 30, rest: 60 }
+      : { sets: 3, target: 12, rest: 60 };
+    return { ...defaults, ...(d.exercisePlans[exercise.id] || {}) };
+  };
+  const configFields = (key, settings, timed) => `
+    <div class="fit-plan-config">
+      <label>SET<input class="form-control fit-input" data-plan-id="${key}" data-plan-field="sets" type="number" min="1" max="20" value="${settings.sets}"></label>
+      <label>${timed ? "DETIK / SET" : "REPS / SET"}<input class="form-control fit-input" data-plan-id="${key}" data-plan-field="target" type="number" min="1" max="${timed ? 3600 : 600}" value="${settings.target}"></label>
+      <label>ISTIRAHAT (DETIK)<input class="form-control fit-input" data-plan-id="${key}" data-plan-field="rest" type="number" min="1" max="3600" value="${settings.rest}"></label>
+    </div>`;
+  const renderPlanItems = () => {
+    const plannedExercises = d.selectedIds
+      .map((id) => state.exerciseCache[id] || state.exercises.find((exercise) => exercise.id === id))
+      .filter(Boolean);
+    const plannedCount = plannedExercises.length + (d.custom ? 1 : 0);
+    const items = plannedExercises.map((exercise, index) => {
+      const timed = exercise.mode_latihan === "timed";
+      const settings = planSettings(exercise);
+      return `<div class="fit-plan-item">
+        <div class="fit-plan-title"><span class="fit-mono">${index + 1}.</span> <b>${esc(exercise.nama_latihan)}</b>
+          <small class="fit-mono">${timed ? "LATIHAN BERDURASI" : "LATIHAN REPETISI"}</small></div>
+        <div class="fit-plan-controls">${configFields(exercise.id, settings, timed)}
+          <button type="button" class="btn fit-chip" data-remove-plan="${exercise.id}" aria-label="Hapus ${esc(exercise.nama_latihan)} dari rencana">HAPUS</button>
+        </div>
+      </div>`;
+    });
+    if (d.custom) {
+      items.push(`<div class="fit-plan-item">
+        <div class="fit-plan-title"><span class="fit-mono">${plannedCount}.</span> <b>${esc(d.namaCustom.trim() || "Gerakan custom")}</b><small class="fit-mono">LATIHAN REPETISI</small></div>
+        <div class="fit-plan-controls">${configFields("custom", d.customPlan, false)}</div>
+      </div>`);
+    }
+    return items.join("") || `<p class="fit-mono mb-0">Pilih gerakan untuk dimasukkan ke rencana.</p>`;
+  };
 
   app.innerHTML = `
     <section class="fit-hero">
@@ -763,16 +1254,29 @@ async function renderLog(app) {
       </div>
     </section>
 
+    ${timer.active ? `<section class="fit-card fit-session-timer mb-3" aria-label="Latihan terpandu aktif">
+      <p class="fit-mono mb-2">SESI TERPANDU BERLANGSUNG</p>
+      <button type="button" class="btn fit-btn-primary" id="btnReopenGuidedWorkout">BUKA PANDUAN LATIHAN</button>
+      <button type="button" class="btn fit-chip ms-2" id="btnCancelGuidedWorkout">BATALKAN SESI</button>
+    </section>` : ""}
+
     <div class="fit-card">
+      <div id="workoutSetup" ${timer.active ? "hidden" : ""}>
       <div class="d-flex align-items-center justify-content-between mb-3">
         <h2 class="fit-display mb-0" style="font-size:1rem">ADD EXERCISE</h2>
         <div class="d-flex align-items-center gap-2">
-          <span class="fit-badge-lime ${d.selectedIds.length ? "" : "d-none"}" id="pickCount">${d.selectedIds.length} picked</span>
+          <span class="fit-badge-lime ${selectedCount ? "" : "d-none"}" id="pickCount">${selectedCount} picked</span>
           <button class="btn fit-chip ${d.custom ? "active" : ""}" id="btnCustom">CUSTOM</button>
         </div>
       </div>
 
       <p class="fit-mono mb-2" style="font-size:.62rem">Pilih satu atau lebih gerakan untuk satu sesi</p>
+
+      <div id="exerciseCatalog" ${d.custom ? "hidden" : ""}>
+      <label class="fit-mono form-label" for="exerciseSearch">CARI GERAKAN</label>
+      <input type="search" class="form-control fit-input mb-3" id="exerciseSearch"
+             placeholder="Ketik nama gerakan…" value="${esc(state.exerciseFilters.keyword)}"
+             autocomplete="off" />
 
       <div class="row g-2 mb-3" aria-label="Filter gerakan">
         <div class="col-6">
@@ -793,20 +1297,53 @@ async function renderLog(app) {
             ).join("")}
           </select>
         </div>
+        <div class="col-6">
+          <label class="fit-mono form-label" for="filterCategory">KATEGORI</label>
+          <select class="form-select fit-input" id="filterCategory">
+            <option value="">Semua kategori</option>
+            ${["upper body", "lower body", "core", "cardio", "full body"].map((value) => `<option value="${value}" ${state.exerciseFilters.kategori === value ? "selected" : ""}>${esc(value)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="col-6">
+          <label class="fit-mono form-label" for="exerciseSort">URUTKAN</label>
+          <select class="form-select fit-input" id="exerciseSort">
+            ${[["nama_latihan", "Nama"], ["kategori", "Tipe/kategori"], ["kalori_per_menit", "Estimasi kalori/menit"]].map(([value, label]) => `<option value="${value}" ${state.exerciseFilters.sort === value ? "selected" : ""}>${label}</option>`).join("")}
+          </select>
+        </div>
+        <div class="col-12">
+          <label class="fit-mono form-label" for="exerciseOrder">ARAH PENGURUTAN</label>
+          <select class="form-select fit-input" id="exerciseOrder">
+            <option value="asc" ${state.exerciseFilters.order === "asc" ? "selected" : ""}>Naik (A–Z / kecil–besar)</option>
+            <option value="desc" ${state.exerciseFilters.order === "desc" ? "selected" : ""}>Turun (Z–A / besar–kecil)</option>
+          </select>
+        </div>
       </div>
 
-      <div id="exercisePicker" class="fit-ex-grid mb-3" ${d.custom ? "hidden" : ""}>
+      <div id="exercisePicker" class="fit-ex-grid mb-3" tabindex="0" role="region" aria-label="Daftar gerakan, gulir untuk melihat lainnya" ${d.custom ? "hidden" : ""}>
         ${state.exercises
           .map((e) => {
             const terkunci = e.is_premium_only && !state.user.is_premium;
             const terpilih = d.selectedIds.includes(e.id);
+            const mediaLatihan = e.media || [];
+            const punyaMediaKatalog = mediaLatihan.some((media) => media?.url && !media.is_personal);
+            const punyaGambarAI = mediaLatihan.some((media) =>
+              media?.url && media.is_personal && media.source === "text_to_image" && media.media_type === "image"
+            );
+            const aksiContohAI = punyaMediaKatalog
+              ? ""
+              : isPremiumActive()
+                ? punyaGambarAI
+                  ? `<button type="button" class="btn fit-ex-ai" data-regenerate-personal-image="${e.id}">BUAT ULANG AI</button>`
+                  : `<button type="button" class="btn fit-ex-ai" data-generate-personal-image="${e.id}">BUAT CONTOH AI</button>`
+                : `<button type="button" class="btn fit-ex-ai" data-personal-image-upgrade="${e.id}">AI · PREMIUM ✦</button>`;
             // Kartu = div[role=button] agar tombol ▶ di dalamnya tidak jadi
             // <button> di dalam <button> (HTML invalid + tidak bisa di-tab).
-            return `<div class="fit-ex-btn ${terpilih ? "active" : ""} ${terkunci ? "is-locked" : ""}"
+            return `<div class="fit-ex-btn ${terpilih ? "active" : ""} ${terkunci ? "is-locked" : ""} ${aksiContohAI ? "has-ai-action" : ""}"
                          data-id="${e.id}" role="button" tabindex="${terkunci ? -1 : 0}"
                          aria-pressed="${terpilih}" ${terkunci ? "aria-disabled='true' title='Khusus premium'" : ""}>
                       <span class="ex-emoji">${terkunci ? "🔒" : exEmoji(e.nama_latihan)}</span>
-                      <span>${esc(e.nama_latihan)}<small class="fit-mono d-block">${esc(labelEquipment(e.equipment))} · ${esc(labelBodyPart(e.body_part))}</small></span>
+                      <span>${esc(e.nama_latihan)}<small class="fit-mono d-block">${e.mode_latihan === "timed" ? "TIMER" : "REPETISI"} · ${esc(labelEquipment(e.equipment))} · ${esc(labelBodyPart(e.body_part))}</small></span>
+                      ${aksiContohAI}
                       ${
                         terkunci
                           ? ""
@@ -817,6 +1354,11 @@ async function renderLog(app) {
           })
           .join("")}
       </div>
+      ${state.exercises.length > 10 && !d.custom ? `<p class="fit-mono mb-2" style="font-size:.62rem;opacity:.7">Gulir daftar gerakan untuk melihat pilihan lainnya.</p>` : ""}
+      <div class="d-flex align-items-center justify-content-between gap-2 mb-3">
+        <span class="fit-mono" id="exerciseResultCount">${state.exercises.length} dari ${state.exerciseTotal} gerakan</span>
+      </div>
+      </div>
 
       <div id="customBox" ${d.custom ? "" : "hidden"} class="mb-3">
         <input class="form-control fit-input" id="customName" placeholder="Exercise name…"
@@ -826,24 +1368,15 @@ async function renderLog(app) {
         </p>
       </div>
 
-      <div class="fit-demo" id="demoPanel">${templateDemoPanel()}</div>
+      <section class="fit-workout-plan mb-3" aria-label="Rencana gerakan terpilih">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <h3 class="fit-mono mb-0">RENCANA LATIHAN</h3>
+          <span class="fit-mono" id="workoutPlanCount">${selectedCount} gerakan</span>
+        </div>
+        <div id="workoutPlanItems">${renderPlanItems()}</div>
+      </section>
 
-      <div class="row g-2">
-        <div class="col-6">
-          <div class="fit-mono form-label">SETS</div>
-          <input type="number" class="form-control fit-input" id="inSet" min="1" max="20" value="${d.set}" />
-        </div>
-        <div class="col-6">
-          <div class="d-flex justify-content-between align-items-center">
-            <div class="fit-mono form-label">${d.unit === "reps" ? "REPS" : "MENIT"}</div>
-            <div class="d-flex gap-1">
-              <button class="btn fit-chip py-0 px-2 ${d.unit === "reps" ? "active" : ""}" data-unit="reps">REPS</button>
-              <button class="btn fit-chip py-0 px-2 ${d.unit === "durasi" ? "active" : ""}" data-unit="durasi">MIN</button>
-            </div>
-          </div>
-          <input type="number" class="form-control fit-input" id="inRep" min="1" max="600" value="${d.rep}" />
-        </div>
-      </div>
+      <div class="fit-demo" id="demoPanel">${templateDemoPanel()}</div>
 
       <div class="row g-2 mt-1">
         <div class="col-6">
@@ -853,8 +1386,10 @@ async function renderLog(app) {
         </div>
       </div>
 
-      <button class="btn fit-btn-primary mt-3" id="btnLog" type="button">+ LOG EXERCISE</button>
+      <button class="btn fit-btn-primary mt-3" id="btnWorkoutStart" type="button" ${planReady ? "" : "disabled"}>MULAI LATIHAN · ${selectedCount}</button>
       <div class="text-danger small mt-2" id="logError"></div>
+      </div>
+      ${timer.active ? `<p class="fit-mono mb-0">Selesaikan semua gerakan untuk menyimpan sesi ke log.</p>` : ""}
     </div>
 
     <div class="d-flex align-items-center justify-content-between mt-4 mb-2">
@@ -885,6 +1420,7 @@ async function renderLog(app) {
 
   /* ------------------------------ wiring ------------------------------ */
   $("#btnCustom").addEventListener("click", () => {
+    if (timer.active) return;
     state.draft.custom = !state.draft.custom;
     renderLog(app);
   });
@@ -897,9 +1433,51 @@ async function renderLog(app) {
     state.exerciseFilters.body_part = e.target.value;
     renderLog(app);
   });
-
+  $("#filterCategory").addEventListener("change", (e) => {
+    state.exerciseFilters.kategori = e.target.value;
+    renderLog(app);
+  });
+  $("#exerciseSort").addEventListener("change", (e) => {
+    state.exerciseFilters.sort = e.target.value;
+    renderLog(app);
+  });
+  $("#exerciseOrder").addEventListener("change", (e) => {
+    state.exerciseFilters.order = e.target.value;
+    renderLog(app);
+  });
+  let pencarianTimer;
+  $("#exerciseSearch")?.addEventListener("input", (e) => {
+    state.exerciseFilters.keyword = e.target.value.trim();
+    clearTimeout(pencarianTimer);
+    pencarianTimer = setTimeout(() => renderLog(app), 250);
+  });
   // Kartu gerakan: klik ▶ = lihat contoh, klik badan kartu = pilih/deselect.
   $("#exercisePicker")?.addEventListener("click", (e) => {
+    const regenerateButton = e.target.closest("[data-regenerate-personal-image]");
+    if (regenerateButton) {
+      e.preventDefault();
+      e.stopPropagation();
+      buatContohAI(Number(regenerateButton.dataset.regeneratePersonalImage), regenerateButton, app, true);
+      return;
+    }
+
+    const generateButton = e.target.closest("[data-generate-personal-image]");
+    if (generateButton) {
+      e.preventDefault();
+      e.stopPropagation();
+      buatContohAI(Number(generateButton.dataset.generatePersonalImage), generateButton, app);
+      return;
+    }
+
+    const upgradeButton = e.target.closest("[data-personal-image-upgrade]");
+    if (upgradeButton) {
+      e.preventDefault();
+      e.stopPropagation();
+      toast("Pembuatan contoh AI tersedia khusus untuk pengguna Premium.", "info");
+      $("#btnProfile")?.click();
+      return;
+    }
+
     // Tombol ▶ kecil: buka modal contoh gerakan, bukan memilih latihan.
     const pemicuDemo = e.target.closest("[data-demo-id]");
     if (pemicuDemo) {
@@ -910,12 +1488,18 @@ async function renderLog(app) {
     }
 
     const btn = e.target.closest("[data-id]");
-    if (!btn || btn.classList.contains("is-locked")) return;
+    if (!btn || timer.active || btn.classList.contains("is-locked")) return;
     const id = Number(btn.dataset.id);
     // Multi-select: satu sesi bisa berisi beberapa gerakan sekaligus.
-    state.draft.selectedIds = state.draft.selectedIds.includes(id)
-      ? state.draft.selectedIds.filter((x) => x !== id)
-      : [...state.draft.selectedIds, id];
+    if (state.draft.selectedIds.includes(id)) {
+      state.draft.selectedIds = state.draft.selectedIds.filter((x) => x !== id);
+      delete state.draft.exercisePlans[id];
+    } else {
+      state.draft.selectedIds = [...state.draft.selectedIds, id];
+      state.draft.exercisePlans[id] = state.exercises.find((exercise) => exercise.id === id)?.mode_latihan === "timed"
+        ? { sets: 4, target: 30, rest: 60 }
+        : { sets: 3, target: 12, rest: 60 };
+    }
     state.draft.previewId = id;
     btn.classList.toggle("active");
     btn.setAttribute("aria-pressed", String(btn.classList.contains("active")));
@@ -927,7 +1511,7 @@ async function renderLog(app) {
   $("#exercisePicker")?.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" && e.key !== " ") return;
     const btn = e.target.closest("[data-id]");
-    if (!btn || btn.classList.contains("is-locked")) return;
+    if (!btn || timer.active || btn.classList.contains("is-locked")) return;
     e.preventDefault();
     btn.click();
   });
@@ -948,30 +1532,84 @@ async function renderLog(app) {
   const perbaruiJumlahPilih = () => {
     const badge = $("#pickCount");
     if (!badge) return;
-    const n = state.draft.selectedIds.length;
+    const n = state.draft.selectedIds.length + (state.draft.custom ? 1 : 0);
     badge.textContent = `${n} picked`;
     badge.classList.toggle("d-none", n === 0);
-    $("#btnLog").textContent = n > 1 ? `+ LOG ${n} EXERCISES` : "+ LOG EXERCISE";
+    $("#workoutPlanCount").textContent = `${n} gerakan`;
+    $("#btnWorkoutStart").textContent = `MULAI LATIHAN · ${n}`;
+    $("#workoutPlanItems").innerHTML = renderPlanItems();
+    $("#btnWorkoutStart").disabled = n === 0 || (state.draft.custom && state.draft.namaCustom.trim().length < 3);
   };
+
+  $("#workoutSetup").addEventListener("click", (e) => {
+    const removeButton = e.target.closest("[data-remove-plan]");
+    if (!removeButton) return;
+    const id = Number(removeButton.dataset.removePlan);
+    state.draft.selectedIds = state.draft.selectedIds.filter((itemId) => itemId !== id);
+    delete state.draft.exercisePlans[id];
+    const card = $(`[data-id="${id}"]`, $("#exercisePicker"));
+    card?.classList.remove("active");
+    card?.setAttribute("aria-pressed", "false");
+    if (state.draft.previewId === id) state.draft.previewId = state.draft.selectedIds[state.draft.selectedIds.length - 1] || null;
+    perbaruiJumlahPilih();
+    perbaruiDemoPanel();
+  });
+
+  $("#workoutSetup").addEventListener("input", (e) => {
+    const input = e.target;
+    if (!input.matches("[data-plan-field]")) return;
+    const key = input.dataset.planId;
+    const plan = key === "custom"
+      ? state.draft.customPlan
+      : (state.draft.exercisePlans[key] ||= { sets: 3, target: 12, rest: 60 });
+    plan[input.dataset.planField] = Number(input.value);
+  });
+
+  $("#workoutSetup").addEventListener("change", (e) => {
+    const input = e.target;
+    if (!input.matches("[data-plan-field]")) return;
+    const value = Number(input.value);
+    const mode = input.dataset.planId === "custom" ? "repetition" : state.exerciseCache[input.dataset.planId]?.mode_latihan;
+    const max = input.dataset.planField === "sets" ? 20
+      : input.dataset.planField === "target" ? mode === "timed" ? 3600 : 600
+        : 3600;
+    if (!Number.isInteger(value) || value < 1 || value > max) {
+      input.value = Math.max(1, Math.min(max, Number.isInteger(value) ? value : 1));
+      const key = input.dataset.planId;
+      const plan = key === "custom" ? state.draft.customPlan : state.draft.exercisePlans[key];
+      plan[input.dataset.planField] = Number(input.value);
+      toast(`Nilai harus 1–${max}`, "danger");
+      return;
+    }
+    const key = input.dataset.planId;
+    const plan = key === "custom" ? state.draft.customPlan : state.draft.exercisePlans[key];
+    plan[input.dataset.planField] = value;
+  });
 
   $("#customName")?.addEventListener("input", (e) => {
     state.draft.namaCustom = e.target.value;
+    perbaruiJumlahPilih();
     perbaruiDemoPanel(); // pratinjau ikut nama yang sedang diketik
   });
 
-  $$("[data-unit]").forEach((b) =>
-    b.addEventListener("click", () => {
-      state.draft.unit = b.dataset.unit;
-      state.draft.rep = b.dataset.unit === "reps" ? 12 : 5;
-      renderLog(app);
-    })
-  );
-
-  $("#inSet").addEventListener("input", (e) => (state.draft.set = num(e.target.value, 1)));
-  $("#inRep").addEventListener("input", (e) => (state.draft.rep = num(e.target.value, 1)));
   $("#inWeight").addEventListener("input", (e) => (state.draft.weight = e.target.value));
 
-  $("#btnLog").addEventListener("click", () => simpanLog(app));
+  $("#btnWorkoutStart").addEventListener("click", () => {
+    const planInputs = $$("[data-plan-field]", $("#workoutSetup"));
+    if (planInputs.some((input) => !input.reportValidity())) return;
+    mulaiLatihanWorkout(app);
+  });
+  $("#btnReopenGuidedWorkout")?.addEventListener("click", bukaWorkoutTerpandu);
+  const guidedModal = $("#guidedWorkoutModal");
+  if (guidedModal && !guidedModal.dataset.eventsBound) {
+    $("#btnGuidedStart").addEventListener("click", mulaiTimerSet);
+    $("#btnGuidedAction").addEventListener("click", () => tandaiSetSelesai(app));
+    $("#btnGuidedPause").addEventListener("click", mulaiAtauJedaTimer);
+    $("#btnGuidedAdvance").addEventListener("click", () => lanjutWorkout(app));
+    $("#btnGuidedCancel").addEventListener("click", batalkanWorkoutTerpandu);
+    $("#btnGuidedClose").addEventListener("click", batalkanWorkoutTerpandu);
+    guidedModal.dataset.eventsBound = "true";
+  }
   perbaruiJumlahPilih(); // pulihkan badge & label tombol setelah render ulang
   perbaruiDemoPanel(); // isi rak contoh gerakan (probe file GIF/MP4)
 }
@@ -979,53 +1617,57 @@ async function renderLog(app) {
 async function simpanLog(app) {
   const d = state.draft;
   const errBox = $("#logError");
-  errBox.textContent = "";
+  if (errBox) errBox.textContent = "";
 
-  const btn = $("#btnLog");
-  btn.disabled = true;
-  btn.textContent = "MENYIMPAN…";
-
+  const timer = state.workoutTimer;
+  if (timer.saving) return;
+  timer.saving = true;
+  renderWorkoutTimer();
   try {
-    // Kumpulan id gerakan: dari grid (bisa lebih dari satu) + dari mode CUSTOM.
-    const ids = [...state.draft.selectedIds];
-
-    if (d.custom) {
-      const nama = d.namaCustom.trim();
-      if (nama.length < 3) throw new Error("Field nama_latihan minimal 3 karakter");
-      ids.push(await pastikanExercise(nama));
-    }
-
-    const unik = [...new Set(ids)];
-    if (!unik.length) throw new Error("Pilih gerakan dulu, atau aktifkan mode CUSTOM");
-
-    const volume = { set: Math.max(1, d.set) };
-    if (d.unit === "reps") volume.repetition = Math.max(1, d.rep);
-    else volume.durasi_menit = Math.max(1, d.rep);
+    const plan = state.workoutTimer.plan;
+    if (!plan.length) throw new Error("Rencana latihan kosong");
+    const custom = plan.find((exercise) => !exercise.id);
+    if (custom) custom.id = await pastikanExercise(custom.name);
 
     const body = {
       user_id: state.user.id,
       tanggal: todayISO(),
-      // SATU POST = SATU SESI berisi semua gerakan yang dipilih (relasi N:M
-      // workout_logs <-> exercises lewat pivot workout_details).
-      details: unik.map((exercise_id) => ({ exercise_id, ...volume })),
+      details: plan.map((exercise) => ({
+        exercise_id: exercise.id,
+        set: exercise.sets,
+        ...(exercise.mode === "timed"
+          ? { durasi_detik: exercise.target }
+          : { repetition: exercise.target }),
+      })),
     };
-    // Kolom `weight` tidak ada di skema service, jadi beban dicatat di `catatan`
-    // (satu-satunya field bebas yang disediakan backend untuk keterangan sesi).
     if (d.weight) body.catatan = `@ ${d.weight}kg`;
 
     await api.createLog(body);
     state.draft.selectedIds = [];
+    state.draft.exercisePlans = {};
+    state.draft.custom = false;
+    state.draft.namaCustom = "";
+    state.draft.customPlan = { sets: 3, target: 12, rest: 60 };
+    timer.active = false;
+    timer.running = false;
+    timer.started = false;
+    timer.waiting = false;
+    timer.saving = false;
+    timer.endsAt = null;
+    timer.currentIndex = 0;
+    timer.currentSet = 1;
+    timer.remaining = 30;
+    timer.plan = [];
+    hentikanTimerWorkout();
+    bootstrap.Modal.getInstance($("#guidedWorkoutModal"))?.hide();
     await refreshLogs();
-    toast(`${unik.length} gerakan tercatat 🔥`);
+    toast(`${plan.length} gerakan tercatat 🔥`);
     await renderLog(app);
   } catch (err) {
-    errBox.textContent = err.message || "Gagal menyimpan log";
+    timer.saving = false;
+    renderWorkoutTimer();
+    if (errBox) errBox.textContent = err.message || "Gagal menyimpan log";
     toast(err.message || "Gagal menyimpan log", "danger");
-  } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = "+ LOG EXERCISE";
-    }
   }
 }
 
@@ -1074,14 +1716,31 @@ async function renderCoach(app) {
         ${DURASI_OPSI.map((m) => `<button class="btn fit-chip" data-durasi="${m}">${m}m</button>`).join("")}
       </div>
 
+      <div class="fit-mono form-label">PROGRAM LENGTH</div>
+      <div class="d-flex flex-wrap gap-2 mb-3">
+        ${[4, 5].map((hari) => `<button class="btn fit-chip" data-jumlah-hari="${hari}">${hari} DAYS</button>`).join("")}
+      </div>
+
       <div class="fit-mono form-label">EQUIPMENT AVAILABLE</div>
       <div class="d-flex flex-wrap gap-2 mb-3">
         ${PERALATAN_OPSI.map((p) => `<button class="btn fit-chip" data-peralatan="${p}">${esc(p)}</button>`).join("")}
       </div>
+      ${
+        state.user.is_premium
+          ? `<input class="form-control fit-input mb-3" id="coachCustomEquipment" maxlength="120"
+              value="${esc(c.customEquipment)}"
+              placeholder="PRO: mesin lat pulldown, leg curl/extension, matras (pisahkan dengan koma)" />`
+          : `<p class="fit-mono mb-3" style="opacity:.7">Pemetaan alat khusus tersedia untuk akun Premium.</p>`
+      }
 
       <div class="fit-mono form-label">TELL AI MORE (OPTIONAL)</div>
+      <label class="fit-mono form-label" for="coachGoal">TUJUAN FITNESS</label>
+      <input class="form-control fit-input mb-3" id="coachGoal" maxlength="120"
+        value="${esc(c.goal || state.user.tujuan_fitness || "")}"
+        placeholder="Contoh: bulking, fat loss, kekuatan, kebugaran umum" />
       <textarea class="form-control fit-input" id="coachNote" maxlength="500"
         placeholder="e.g. I want to focus on glutes and legs today, intermediate level…">${esc(c.note)}</textarea>
+      <p class="fit-mono mt-2 mb-0" style="font-size:.62rem;opacity:.7">AI Coach menggunakan tujuan dan data profil (umur, tinggi, berat, gender) untuk personalisasi rekomendasi.</p>
 
       <button class="btn fit-btn-primary mt-3" id="btnGenerate">✦ GENERATE WORKOUT PLAN</button>
     </div>
@@ -1089,6 +1748,7 @@ async function renderCoach(app) {
     <div id="coachResult" class="mt-4">${c.result ? templateHasilCoach(c.result) : ""}</div>`;
 
   $$("[data-durasi]").forEach((b) => b.classList.toggle("active", Number(b.dataset.durasi) === c.durasi));
+  $$("[data-jumlah-hari]").forEach((b) => b.classList.toggle("active", Number(b.dataset.jumlahHari) === c.jumlahHari));
   $$("[data-peralatan]").forEach((b) => b.classList.toggle("active", c.peralatan.includes(b.dataset.peralatan)));
 
   $$("[data-durasi]").forEach((b) =>
@@ -1104,6 +1764,16 @@ async function renderCoach(app) {
       b.classList.toggle("active");
     })
   );
+  $$("[data-jumlah-hari]").forEach((b) =>
+    b.addEventListener("click", () => {
+      c.jumlahHari = Number(b.dataset.jumlahHari);
+      $$("[data-jumlah-hari]").forEach((x) => x.classList.toggle("active", x === b));
+    })
+  );
+  if ($("#coachCustomEquipment")) {
+    $("#coachCustomEquipment").addEventListener("input", (e) => (c.customEquipment = e.target.value));
+  }
+  $("#coachGoal").addEventListener("input", (e) => (c.goal = e.target.value));
   $("#coachNote").addEventListener("input", (e) => (c.note = e.target.value));
   $("#btnGenerate").addEventListener("click", () => generatePlan(app));
 
@@ -1113,14 +1783,16 @@ async function renderCoach(app) {
 /** Bangun payload: `kondisi` wajib (min 5 karakter) walau user tidak menulis catatan. */
 function payloadCoach() {
   const c = state.coach;
-  const equipment = c.peralatan.join(", ");
+  const equipment = [...c.peralatan, c.customEquipment.trim()].filter(Boolean).join(", ");
   const kondisi =
     c.note.trim() ||
     `Workout singkat ${c.durasi} menit${equipment ? ` dengan peralatan ${equipment}` : ""} untuk semua level.`;
   return {
     user_id: state.user.id,
     kondisi,
+    tujuan_fitness: c.goal.trim() || state.user.tujuan_fitness || undefined,
     durasi_menit: c.durasi,
+    jumlah_hari: c.jumlahHari,
     peralatan: equipment.slice(0, 120) || undefined,
   };
 }
@@ -1174,6 +1846,19 @@ function templateHasilCoach(data) {
         : ""
     }
     ${data.pesan ? `<div class="fit-card mb-3"><p class="mb-0" style="font-size:.88rem">${esc(data.pesan)}</p></div>` : ""}
+    ${
+      data.rencana_harian?.length
+        ? `<h2 class="fit-section-title">Program ${data.jumlah_hari || data.rencana_harian.length} Hari</h2>
+           ${data.rencana_harian
+             .map(
+               (hari) => `<div class="fit-card mb-2">
+                 <div class="fit-display" style="font-size:.88rem">HARI ${hari.hari} · ${esc(hari.fokus)}</div>
+                 <div class="fit-mono mt-2">${hari.gerakan.map((g) => esc(g.gerakan)).join(" · ")}</div>
+               </div>`
+             )
+             .join("")}`
+        : ""
+    }
 
     <h2 class="fit-section-title">Gerakan yang Disarankan</h2>
     ${gerakan
@@ -1214,7 +1899,486 @@ function bindLogGerakan(root) {
 }
 
 /* ==================================================================== */
-/* 7. HALAMAN PROGRESS                                                   */
+/* 7. HALAMAN ADMIN                                                      */
+/* ==================================================================== */
+
+const ADMIN_TABS = [
+  ["dashboard", "DASHBOARD"],
+  ["users", "USERS"],
+  ["equipments", "EQUIPMENT"],
+  ["exercises", "EXERCISES"],
+  ["pricing", "PRICING"],
+  ["audit", "AUDIT LOG"],
+];
+const adminUserFilters = { keyword: "", role: "", premium: "", includeDeleted: false, offset: 0 };
+const adminExerciseFilters = { keyword: "", category: "", sort: "nama_latihan", order: "asc" };
+
+async function renderAdmin(app) {
+  if (state.user?.role !== "admin") {
+    app.innerHTML = `<div class="fit-card"><p class="fit-mono mb-2">AKSES DITOLAK</p><p>Halaman ini khusus administrator.</p><a href="#/home" class="btn fit-btn-primary">KEMBALI</a></div>`;
+    return;
+  }
+
+  const raw = (location.hash || "").replace(/^#\/admin\/?/, "").split("?")[0];
+  const active = ADMIN_TABS.map(([key]) => key).includes(raw) ? raw : "dashboard";
+
+  app.innerHTML = `
+
+
+
+    <section class="fit-hero">
+      <div><p class="fit-mono mb-1">CONTROL CENTER</p><h1 class="fit-display fit-page-title">ADMIN</h1></div>
+      <span class="fit-badge-lime">ADMIN ✦</span>
+    </section>
+    <div class="fit-admin-tabs d-flex gap-2 overflow-auto mb-3">
+      ${ADMIN_TABS.map(([key, label]) => `<a class="btn fit-chip ${active === key ? "active" : ""}" href="#/admin/${key}">${label}</a>`).join("")}
+    </div>
+    <div id="adminPanel"><div class="text-center py-5"><div class="spinner-border text-success"></div></div></div>`;
+
+  const panel = $("#adminPanel");
+  try {
+    if (active === "dashboard") await renderAdminDashboard(panel);
+    if (active === "users") await renderAdminUsers(panel);
+    if (active === "equipments") await renderAdminEquipments(panel);
+    if (active === "exercises") await renderAdminExercises(panel);
+    if (active === "pricing") await renderAdminPricing(panel);
+    if (active === "audit") await renderAdminAudit(panel);
+  } catch (err) {
+    panel.innerHTML = `<div class="fit-card"><p class="text-danger mb-0">${esc(err.message)}</p></div>`;
+  }
+}
+
+function openAdminForm({ title, submitLabel = "SIMPAN", fields, onSubmit }) {
+  const modalElement = $("#modalAdminForm");
+  const form = $("#formAdmin");
+  $("#modalAdminFormLabel").textContent = title;
+  $("#adminFormSubmit").textContent = submitLabel;
+  $("#adminFormSubmit").hidden = false;
+  $("#adminFormBody").innerHTML = fields.map((field) => {
+    const id = `adminField-${field.name}`;
+    const common = `class="${field.type === "textarea" ? "form-control" : field.type === "select" ? "form-select" : "form-control"} fit-input" id="${id}" name="${field.name}" ${field.required ? "required" : ""}`;
+    let control;
+    if (field.type === "textarea") {
+      control = `<textarea ${common} rows="${field.rows || 3}" maxlength="${field.maxlength || 1000}">${esc(field.value ?? "")}</textarea>`;
+    } else if (field.type === "select") {
+      control = `<select ${common}>${field.options.map(([value, label]) => `<option value="${esc(value)}" ${String(field.value) === String(value) ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>`;
+    } else if (field.type === "checkbox") {
+      control = `<div class="form-check form-switch"><input class="form-check-input" id="${id}" name="${field.name}" type="checkbox" ${field.value ? "checked" : ""}><label class="form-check-label" for="${id}">${esc(field.label)}</label></div>`;
+      return `<div class="mb-3">${control}</div>`;
+    } else if (field.type === "file") {
+      control = `<input ${common} type="file" accept="${esc(field.accept || "*/*")}" ${field.multiple ? "multiple" : ""} />`;
+    } else {
+      const inputType = field.type === "number" ? "number" : "text";
+      control = `<input ${common} type="${inputType}" value="${esc(field.value ?? "")}" ${field.min !== undefined ? `min="${field.min}"` : ""} ${field.max !== undefined ? `max="${field.max}"` : ""} ${field.step ? `step="${field.step}"` : ""} ${field.maxlength ? `maxlength="${field.maxlength}"` : ""} />`;
+    }
+    return `<div class="mb-3">${field.type === "checkbox" ? "" : `<label class="fit-mono form-label" for="${id}">${esc(field.label)}</label>`}${control}${field.help ? `<div class="form-text">${esc(field.help)}</div>` : ""}</div>`;
+  }).join("");
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (!form.reportValidity()) return;
+    const submit = $("#adminFormSubmit");
+    submit.disabled = true;
+    const data = {};
+    for (const field of fields) {
+      const input = form.elements[field.name];
+      if (field.type === "checkbox") data[field.name] = input.checked;
+      else if (field.type === "file") data[field.name] = field.multiple ? [...input.files] : input.files[0] || null;
+      else if (field.type === "number") data[field.name] = input.value === "" ? null : Number(input.value);
+      else if (field.type === "csv") data[field.name] = input.value.split(",").map((value) => value.trim()).filter(Boolean);
+      else data[field.name] = input.value.trim();
+    }
+    try {
+      await onSubmit(data);
+      bootstrap.Modal.getOrCreateInstance(modalElement).hide();
+    } catch (err) {
+      toast(err.message, "danger");
+    } finally {
+      submit.disabled = false;
+    }
+  };
+  bootstrap.Modal.getOrCreateInstance(modalElement).show();
+}
+
+function confirmAdminAction(message) {
+  return new Promise((resolve) => {
+    const modalElement = $("#modalAdminConfirm");
+    let confirmed = false;
+    $("#adminConfirmText").textContent = message;
+    modalElement.addEventListener("hidden.bs.modal", () => resolve(confirmed), { once: true });
+    $("#adminConfirmSubmit").onclick = () => {
+      confirmed = true;
+      bootstrap.Modal.getOrCreateInstance(modalElement).hide();
+    };
+    bootstrap.Modal.getOrCreateInstance(modalElement).show();
+  });
+}
+
+function showAdminDetails(title, content) {
+  const modalElement = $("#modalAdminForm");
+  $("#modalAdminFormLabel").textContent = title;
+  $("#adminFormSubmit").hidden = true;
+  $("#adminFormBody").innerHTML = content;
+  $("#formAdmin").onsubmit = (event) => event.preventDefault();
+  bootstrap.Modal.getOrCreateInstance(modalElement).show();
+}
+
+async function renderAdminDashboard(panel) {
+  const res = await api.adminDashboard();
+  const d = res.data;
+  const cards = [
+    ["USER", d.total_users],
+    ["FREE", d.free_users],
+    ["PREMIUM", d.premium_users],
+    ["ADMIN", d.admin_users],
+    ["EXERCISES", d.total_exercises],
+    ["EQUIPMENT", d.total_equipments],
+  ];
+  panel.innerHTML = `
+    <div class="fit-admin-stat-grid">
+      ${cards.map(([label, value]) => `<div class="fit-card"><p class="fit-mono mb-1">${label}</p><div class="fit-stat-value">${value}</div></div>`).join("")}
+    </div>
+    <div class="row g-3 mt-1">
+      <div class="col-md-6"><div class="fit-card"><p class="fit-mono mb-1">WORKOUT LOG</p><div class="fit-stat-value">${d.total_workout_logs}</div></div></div>
+      <div class="col-md-6"><div class="fit-card"><p class="fit-mono mb-1">TRANSAKSI PAID</p><div class="fit-stat-value">${d.paid_transactions}</div></div></div>
+    </div>`;
+}
+
+async function renderAdminAudit(panel) {
+  const res = await api.adminListAuditLogs({ limit: 50 });
+  panel.innerHTML = `
+    <h2 class="fit-section-title">AUDIT LOG</h2>
+    <div class="fit-card fit-admin-table-wrap">
+      ${res.data.length ? res.data.map((entry) => `<div class="fit-admin-row">
+        <div><b>${esc(entry.action.toUpperCase())} · ${esc(entry.entity_type)}</b><div class="fit-mono">Admin #${entry.admin_id} · Entity #${entry.entity_id ?? "—"} · ${esc(entry.ip_address || "IP tidak tersedia")}</div></div>
+        <span class="fit-mono">${esc(String(entry.created_at || "").replace("T", " ").slice(0, 19))}</span>
+      </div>`).join("") : `<p class="fit-mono mb-0">Belum ada aktivitas Admin.</p>`}
+    </div>
+    <p class="fit-mono mt-2">${res.total} aktivitas tercatat</p>`;
+}
+
+async function renderAdminUsers(panel) {
+  const query = {
+    limit: 20,
+    offset: adminUserFilters.offset,
+    keyword: adminUserFilters.keyword,
+    role: adminUserFilters.role,
+    is_premium: adminUserFilters.premium,
+    include_deleted: adminUserFilters.includeDeleted ? "true" : undefined,
+  };
+  const res = await api.adminListUsers(query);
+  panel.innerHTML = `
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <h2 class="fit-section-title mb-0">PENGELOLAAN USER</h2>
+      <span class="fit-mono">${res.total} user</span>
+    </div>
+    <form class="fit-card mb-3" id="adminUserFilters">
+      <div class="row g-2">
+        <div class="col-md-5"><label class="fit-mono form-label" for="adminUserKeyword">CARI USER</label><input id="adminUserKeyword" class="form-control fit-input" value="${esc(adminUserFilters.keyword)}" placeholder="Nama, username, email"></div>
+        <div class="col-6 col-md-3"><label class="fit-mono form-label" for="adminUserRole">ROLE</label><select id="adminUserRole" class="form-select fit-input"><option value="">Semua</option><option value="user" ${adminUserFilters.role === "user" ? "selected" : ""}>User</option><option value="admin" ${adminUserFilters.role === "admin" ? "selected" : ""}>Admin</option></select></div>
+        <div class="col-6 col-md-2"><label class="fit-mono form-label" for="adminUserPremium">PAKET</label><select id="adminUserPremium" class="form-select fit-input"><option value="">Semua</option><option value="false" ${adminUserFilters.premium === "false" ? "selected" : ""}>Free</option><option value="true" ${adminUserFilters.premium === "true" ? "selected" : ""}>Premium</option></select></div>
+        <div class="col-md-2 d-flex align-items-end"><button class="btn fit-btn-primary w-100" type="submit">FILTER</button></div>
+      </div>
+      <label class="form-check mt-3"><input class="form-check-input" id="adminIncludeDeleted" type="checkbox" ${adminUserFilters.includeDeleted ? "checked" : ""}><span class="form-check-label">Tampilkan user yang dihapus</span></label>
+    </form>
+    <div class="fit-card fit-admin-table-wrap">
+      ${res.data.map((u) => `
+        <div class="fit-admin-row" data-user-row="${u.id}">
+          <div><b>${esc(u.nama)}</b><div class="fit-mono">${esc(u.email)} · ${u.role} · ${u.is_premium ? "PREMIUM" : "FREE"}${u.deletedAt || u.deleted_at ? " · DIHAPUS" : ""}</div></div>
+          <div class="d-flex flex-wrap gap-2">
+            <button class="btn fit-chip" data-user-details="${u.id}">DETAIL</button>
+            ${!(u.deletedAt || u.deleted_at) ? `<button class="btn fit-chip" data-user-premium="${u.id}" data-value="${u.is_premium ? "false" : "true"}">${u.is_premium ? "SET FREE" : "SET PREMIUM"}</button>
+            ${u.role === "admin" ? `<button class="btn fit-chip" data-user-role="${u.id}" data-value="user">SET USER</button>` : `<button class="btn fit-chip" data-user-role="${u.id}" data-value="admin">SET ADMIN</button>`}
+            <button class="btn fit-chip" data-user-delete="${u.id}">HAPUS</button>` : `<button class="btn fit-chip" data-user-restore="${u.id}">PULIHKAN</button>`}
+          </div>
+        </div>`).join("")}
+    </div>`;
+
+  $("#adminUserFilters").addEventListener("submit", (event) => {
+    event.preventDefault();
+    adminUserFilters.keyword = $("#adminUserKeyword").value.trim();
+    adminUserFilters.role = $("#adminUserRole").value;
+    adminUserFilters.premium = $("#adminUserPremium").value;
+    adminUserFilters.includeDeleted = $("#adminIncludeDeleted").checked;
+    adminUserFilters.offset = 0;
+    renderRoute();
+  });
+  $("#adminIncludeDeleted").addEventListener("change", () => $("#adminUserFilters").requestSubmit());
+  $$("[data-user-premium]", panel).forEach((b) => b.addEventListener("click", () => updateAdminUser(b.dataset.userPremium, { is_premium: b.dataset.value === "true" })));
+  $$("[data-user-role]", panel).forEach((b) => b.addEventListener("click", () => updateAdminUser(b.dataset.userRole, { role: b.dataset.value })));
+  $$("[data-user-details]", panel).forEach((b) => b.addEventListener("click", () => openAdminUserDetails(Number(b.dataset.userDetails))));
+  $$("[data-user-delete]", panel).forEach((b) => b.addEventListener("click", () => deleteAdminUser(Number(b.dataset.userDelete))));
+  $$("[data-user-restore]", panel).forEach((b) => b.addEventListener("click", () => restoreAdminUser(Number(b.dataset.userRestore))));
+  panel.insertAdjacentHTML("beforeend", `<div class="d-flex justify-content-between align-items-center mt-3">
+    <button class="btn fit-chip" id="adminUsersPrevious" ${adminUserFilters.offset === 0 ? "disabled" : ""}>← SEBELUMNYA</button>
+    <span class="fit-mono">${res.total ? adminUserFilters.offset + 1 : 0}–${Math.min(adminUserFilters.offset + res.data.length, res.total)} / ${res.total}</span>
+    <button class="btn fit-chip" id="adminUsersNext" ${adminUserFilters.offset + 20 >= res.total ? "disabled" : ""}>SELANJUTNYA →</button>
+  </div>`);
+  $("#adminUsersPrevious").addEventListener("click", () => { adminUserFilters.offset = Math.max(0, adminUserFilters.offset - 20); renderRoute(); });
+  $("#adminUsersNext").addEventListener("click", () => { adminUserFilters.offset += 20; renderRoute(); });
+}
+
+async function openAdminUserDetails(id) {
+  try {
+    const [payments, logs] = await Promise.all([
+      api.adminListUserPayments(id),
+      api.adminListUserWorkoutLogs(id),
+    ]);
+    const paymentRows = payments.data.length
+      ? payments.data.map((item) => `<div class="fit-admin-row"><span>${esc(item.plan_name_snapshot)} · ${esc(item.status)}</span><span class="fit-mono">Rp${num(item.amount_snapshot)} · ${item.premium_starts_at ? esc(String(item.premium_starts_at).slice(0, 10)) : "belum aktif"} → ${item.premium_expires_at ? esc(String(item.premium_expires_at).slice(0, 10)) : "—"}</span></div>`).join("")
+      : `<p class="fit-mono">Belum ada transaksi.</p>`;
+    const logRows = logs.data.length
+      ? logs.data.map((item) => `<div class="fit-admin-row"><div><b>${esc(String(item.tanggal).slice(0, 10))}</b><div class="fit-mono">${(item.exercises || []).map((exercise) => esc(exercise.nama_latihan)).join(", ") || "Tanpa rincian exercise"}</div></div><span class="fit-mono">${num(item.total_kalori)} kcal</span></div>`).join("")
+      : `<p class="fit-mono">Belum ada workout log.</p>`;
+    showAdminDetails(`DETAIL USER #${id}`, `<h6 class="fit-mono">PEMBAYARAN</h6>${paymentRows}<h6 class="fit-mono mt-4">WORKOUT</h6>${logRows}`);
+  } catch (err) {
+    toast(err.message, "danger");
+  }
+}
+
+async function deleteAdminUser(id) {
+  if (!await confirmAdminAction("User akan di-soft-delete. Data aktivitasnya tetap tersimpan. Lanjutkan?")) return;
+  try {
+    await api.adminDeleteUser(id);
+    toast("User berhasil dihapus ✅");
+    await renderRoute();
+  } catch (err) {
+    toast(err.message, "danger");
+  }
+}
+
+async function restoreAdminUser(id) {
+  if (!await confirmAdminAction("Pulihkan user ini?")) return;
+  try {
+    await api.adminRestoreUser(id);
+    toast("User berhasil dipulihkan ✅");
+    await renderRoute();
+  } catch (err) {
+    toast(err.message, "danger");
+  }
+}
+
+async function updateAdminUser(id, body) {
+  try {
+    await api.adminUpdateUser(id, body);
+    toast("User berhasil diperbarui ✅");
+    await renderRoute();
+  } catch (err) {
+    toast(err.message, "danger");
+  }
+}
+
+async function renderAdminEquipments(panel) {
+  const res = await api.adminListEquipments();
+  panel.innerHTML = `
+    <div class="d-flex justify-content-between align-items-center mb-3"><h2 class="fit-section-title mb-0">EQUIPMENT</h2><button class="btn fit-btn-primary" id="adminAddEquipment">+ TAMBAH</button></div>
+    <div class="fit-card fit-admin-table-wrap">
+      ${res.data.map((e) => `<div class="fit-admin-row">
+        <div><b>${esc(e.icon)} ${esc(e.name)}</b><div class="fit-mono">${esc(e.slug)} · ${esc(e.category)} · ${e.is_active ? "AKTIF" : "NONAKTIF"}</div></div>
+        <div class="d-flex gap-2"><button class="btn fit-chip" data-edit-equipment="${e.id}">EDIT</button><button class="btn fit-chip" data-delete-equipment="${e.id}">HAPUS</button></div>
+      </div>`).join("")}
+    </div>`;
+
+  $("#adminAddEquipment").addEventListener("click", () => openEquipmentModal());
+  $$("[data-edit-equipment]", panel).forEach((b) => b.addEventListener("click", () => openEquipmentModal(res.data.find((e) => e.id === Number(b.dataset.editEquipment)))));
+  $$("[data-delete-equipment]", panel).forEach((b) => b.addEventListener("click", () => deleteEquipmentConfirm(Number(b.dataset.deleteEquipment))));
+}
+
+function openEquipmentModal(existing = null) {
+  openAdminForm({
+    title: existing ? "EDIT EQUIPMENT" : "TAMBAH EQUIPMENT",
+    fields: [
+      { name: "name", label: "NAMA", value: existing?.name, required: true, maxlength: 100 },
+      { name: "slug", label: "SLUG", value: existing?.slug, required: true, maxlength: 60 },
+      { name: "category", label: "KATEGORI", value: existing?.category || "other", required: true, maxlength: 40 },
+      { name: "description", label: "DESKRIPSI", type: "textarea", value: existing?.description, maxlength: 500 },
+      { name: "icon", label: "ICON", value: existing?.icon || "🏋️", maxlength: 20 },
+      { name: "aliases", label: "ALIAS (pisahkan dengan koma)", type: "csv", value: (existing?.aliases || []).join(", ") },
+      { name: "is_active", label: "AKTIF", type: "checkbox", value: existing?.is_active ?? true },
+      { name: "sort_order", label: "URUTAN", type: "number", value: existing?.sort_order ?? 0, min: 0 },
+    ],
+    onSubmit: async (body) => {
+      if (existing) await api.adminUpdateEquipment(existing.id, body);
+      else await api.adminCreateEquipment(body);
+      toast("Equipment berhasil disimpan ✅");
+      await renderRoute();
+    },
+  });
+}
+
+async function deleteEquipmentConfirm(id) {
+  if (!await confirmAdminAction("Hapus/nonaktifkan equipment ini?")) return;
+  try {
+    await api.adminDeleteEquipment(id);
+    toast("Equipment diperbarui ✅");
+    await renderRoute();
+  } catch (err) {
+    toast(err.message, "danger");
+  }
+}
+
+async function renderAdminExercises(panel) {
+  const res = await api.adminListExercises({
+    limit: 100,
+    category: adminExerciseFilters.category,
+    keyword: adminExerciseFilters.keyword,
+    sort: adminExerciseFilters.sort,
+    order: adminExerciseFilters.order,
+  });
+  panel.innerHTML = `
+    <div class="d-flex justify-content-between align-items-center mb-3"><h2 class="fit-section-title mb-0">EXERCISES</h2><button class="btn fit-btn-primary" id="adminAddExercise">+ TAMBAH</button></div>
+    <form class="fit-card mb-3" id="adminExerciseFilters">
+      <div class="row g-2">
+        <div class="col-md-4"><label class="fit-mono form-label" for="adminExerciseKeyword">CARI</label><input id="adminExerciseKeyword" class="form-control fit-input" value="${esc(adminExerciseFilters.keyword)}" placeholder="Nama exercise"></div>
+        <div class="col-6 col-md-3"><label class="fit-mono form-label" for="adminExerciseCategory">KATEGORI</label><select id="adminExerciseCategory" class="form-select fit-input"><option value="">Semua</option>${["upper body", "lower body", "core", "cardio", "full body"].map((category) => `<option value="${category}" ${adminExerciseFilters.category === category ? "selected" : ""}>${esc(category)}</option>`).join("")}</select></div>
+        <div class="col-6 col-md-3"><label class="fit-mono form-label" for="adminExerciseSort">URUTKAN</label><select id="adminExerciseSort" class="form-select fit-input">${[["nama_latihan", "Nama"], ["kategori", "Tipe/kategori"], ["kalori_per_menit", "Estimasi kalori/menit"]].map(([value, label]) => `<option value="${value}" ${adminExerciseFilters.sort === value ? "selected" : ""}>${label}</option>`).join("")}</select></div>
+        <div class="col-6 col-md-1"><label class="fit-mono form-label" for="adminExerciseOrder">ARAH</label><select id="adminExerciseOrder" class="form-select fit-input"><option value="asc" ${adminExerciseFilters.order === "asc" ? "selected" : ""}>A–Z</option><option value="desc" ${adminExerciseFilters.order === "desc" ? "selected" : ""}>Z–A</option></select></div>
+        <div class="col-6 col-md-1 d-flex align-items-end"><button class="btn fit-btn-primary w-100" type="submit">OK</button></div>
+      </div>
+    </form>
+    <div class="fit-card fit-admin-table-wrap">
+      ${res.data.map((e) => `<div class="fit-admin-row">
+        <div><b>${esc(e.nama_latihan)}</b><div class="fit-mono">${esc(e.kategori)} · ${esc(e.mode_latihan === "timed" ? "berdurasi" : "repetisi")} · ${esc(e.equipment)} · ${esc(e.body_part)} · ${num(e.kalori_per_menit)} kcal/m</div></div>
+        <div class="d-flex gap-2">
+          <button class="btn fit-chip" data-media-exercise="${e.id}">MEDIA</button>
+          <button class="btn fit-chip" data-generate-image="${e.id}">BUAT GAMBAR</button>
+          <button class="btn fit-chip" data-edit-exercise="${e.id}">EDIT</button>
+          <button class="btn fit-chip" data-delete-exercise="${e.id}">HAPUS</button>
+        </div>
+      </div>`).join("")}
+    </div>`;
+  $("#adminExerciseFilters").addEventListener("submit", (event) => {
+    event.preventDefault();
+    adminExerciseFilters.keyword = $("#adminExerciseKeyword").value.trim();
+    adminExerciseFilters.category = $("#adminExerciseCategory").value;
+    adminExerciseFilters.sort = $("#adminExerciseSort").value;
+    adminExerciseFilters.order = $("#adminExerciseOrder").value;
+    renderRoute();
+  });
+  $("#adminAddExercise").addEventListener("click", openExerciseModal);
+  $$("[data-media-exercise]", panel).forEach((b) => b.addEventListener("click", () => openExerciseMediaModal(Number(b.dataset.mediaExercise))));
+  $$("[data-generate-image]", panel).forEach((b) => b.addEventListener("click", () => openExerciseImageGenerationModal(Number(b.dataset.generateImage))));
+  $$("[data-edit-exercise]", panel).forEach((b) => b.addEventListener("click", () => openExerciseModal(res.data.find((item) => item.id === Number(b.dataset.editExercise)))));
+  $$("[data-delete-exercise]", panel).forEach((b) => b.addEventListener("click", () => deleteExerciseConfirm(Number(b.dataset.deleteExercise))));
+}
+
+async function openExerciseMediaModal(exerciseId) {
+  openAdminForm({
+    title: "UPLOAD MEDIA EXERCISE",
+    fields: [
+      { name: "file", label: "FILE GAMBAR/GIF/VIDEO", type: "file", accept: "image/*,.gif,video/mp4,video/webm", required: true },
+      { name: "is_primary", label: "JADIKAN MEDIA UTAMA", type: "checkbox" },
+      { name: "credit", label: "KREDIT/SUMBER (opsional)", maxlength: 255 },
+    ],
+    onSubmit: async ({ file, is_primary, credit }) => {
+      if (!file) throw new Error("Pilih file media terlebih dahulu");
+      await api.adminUploadExerciseMedia(exerciseId, file, { source: "upload", is_primary, credit });
+      toast("Media exercise berhasil diunggah ✅");
+      await renderRoute();
+    },
+  });
+}
+
+function openExerciseModal(existing = null) {
+  openAdminForm({
+    title: existing ? "EDIT EXERCISE" : "TAMBAH EXERCISE",
+    fields: [
+      { name: "nama_latihan", label: "NAMA LATIHAN", value: existing?.nama_latihan, required: true, maxlength: 100 },
+      { name: "kategori", label: "KATEGORI", type: "select", value: existing?.kategori || "full body", required: true, options: [["upper body", "Upper body"], ["lower body", "Lower body"], ["core", "Core"], ["cardio", "Cardio"], ["full body", "Full body"]] },
+      { name: "mode_latihan", label: "TIPE PANDUAN", type: "select", value: existing?.mode_latihan || "repetition", required: true, options: [["repetition", "Repetisi"], ["timed", "Berdurasi (timer)"]] },
+      { name: "equipment", label: "EQUIPMENT (slug)", value: existing?.equipment || "bodyweight", required: true, maxlength: 60 },
+      { name: "body_part", label: "BAGIAN TUBUH", value: existing?.body_part || "full body", required: true, maxlength: 40 },
+      { name: "kalori_per_menit", label: "KALORI PER MENIT (estimasi)", type: "number", value: existing?.kalori_per_menit ?? 5, min: 0.1, max: 50, step: 0.1, required: true },
+      { name: "is_premium_only", label: "KHUSUS PREMIUM", type: "checkbox", value: existing?.is_premium_only || false },
+    ],
+    onSubmit: async (body) => {
+      if (existing) await api.adminUpdateExercise(existing.id, body);
+      else await api.adminCreateExercise(body);
+      toast(existing ? "Exercise berhasil diperbarui ✅" : "Exercise berhasil ditambahkan ✅");
+      await renderRoute();
+    },
+  });
+}
+
+function openExerciseImageGenerationModal(exerciseId) {
+  openAdminForm({
+    title: "GENERATE GAMBAR EXERCISE",
+    fields: [
+      { name: "prompt", label: "PROMPT GAMBAR", type: "textarea", required: true, maxlength: 1000, rows: 4, help: "Tulis instruksi visual yang spesifik. Gambar dibuat melalui Cloudflare Workers AI." },
+      { name: "is_primary", label: "JADIKAN MEDIA UTAMA", type: "checkbox", value: true },
+    ],
+    onSubmit: async ({ prompt, is_primary }) => {
+      const result = await api.adminGenerateExerciseImage(exerciseId, { prompt, is_primary });
+      const exercise = state.exerciseCache[exerciseId];
+      if (exercise && is_primary) exercise.media = [result.data];
+      state.exerciseQueryKey = null;
+      toast("Gambar exercise berhasil dibuat ✅");
+      await renderRoute();
+    },
+  });
+}
+
+async function deleteExerciseConfirm(id) {
+  if (!await confirmAdminAction("Hapus exercise ini?")) return;
+  try {
+    await api.adminDeleteExercise(id);
+    toast("Exercise berhasil dihapus ✅");
+    await renderRoute();
+  } catch (err) {
+    toast(err.message, "danger");
+  }
+}
+
+async function renderAdminPricing(panel) {
+  const res = await api.adminListPricing();
+  panel.innerHTML = `
+    <div class="d-flex justify-content-between align-items-center mb-3"><h2 class="fit-section-title mb-0">PRICING PLANS</h2><button class="btn fit-btn-primary" id="adminAddPricing">+ TAMBAH</button></div>
+    <div class="fit-card fit-admin-table-wrap">
+      ${res.data.map((p) => `<div class="fit-admin-row">
+        <div><b>${esc(p.name)}</b><div class="fit-mono">${esc(p.code)} · Rp${num(p.price)} · ${p.duration_days} hari · ${p.is_active ? "AKTIF" : "NONAKTIF"}</div></div>
+        <div class="d-flex gap-2"><button class="btn fit-chip" data-edit-pricing="${p.id}">EDIT</button><button class="btn fit-chip" data-delete-pricing="${p.id}">HAPUS</button></div>
+      </div>`).join("")}
+    </div>`;
+  $("#adminAddPricing").addEventListener("click", openPricingModal);
+  $$("[data-edit-pricing]", panel).forEach((b) => b.addEventListener("click", () => openPricingModal(res.data.find((item) => item.id === Number(b.dataset.editPricing)))));
+  $$("[data-delete-pricing]", panel).forEach((b) => b.addEventListener("click", () => deletePricingConfirm(Number(b.dataset.deletePricing))));
+}
+
+function openPricingModal(existing = null) {
+  openAdminForm({
+    title: existing ? "EDIT PRICING" : "TAMBAH PRICING",
+    fields: [
+      { name: "code", label: "KODE PAKET", value: existing?.code, required: true, maxlength: 40 },
+      { name: "name", label: "NAMA PAKET", value: existing?.name, required: true, maxlength: 100 },
+      { name: "description", label: "DESKRIPSI", type: "textarea", value: existing?.description, maxlength: 500 },
+      { name: "price", label: "HARGA (IDR)", type: "number", value: existing?.price, min: 1, max: 100000000, required: true },
+      { name: "duration_days", label: "DURASI (HARI)", type: "number", value: existing?.duration_days, min: 1, max: 3650, required: true },
+      { name: "features", label: "FITUR (pisahkan dengan koma)", type: "csv", value: (existing?.features || ["AI Coach", "Custom Equipment"]).join(", ") },
+      { name: "is_active", label: "PAKET AKTIF", type: "checkbox", value: existing?.is_active ?? true },
+      { name: "sort_order", label: "URUTAN", type: "number", value: existing?.sort_order ?? 0, min: 0 },
+    ],
+    onSubmit: async (body) => {
+      body.currency = existing?.currency || "IDR";
+      if (existing) await api.adminUpdatePricing(existing.id, body);
+      else await api.adminCreatePricing(body);
+      toast(existing ? "Paket berhasil diperbarui ✅" : "Paket berhasil ditambahkan ✅");
+      await renderRoute();
+    },
+  });
+}
+
+async function deletePricingConfirm(id) {
+  if (!await confirmAdminAction("Hapus/nonaktifkan paket ini?")) return;
+  try {
+    await api.adminDeletePricing(id);
+    toast("Paket diperbarui ✅");
+    await renderRoute();
+  } catch (err) {
+    toast(err.message, "danger");
+  }
+}
+
+/* ==================================================================== */
+/* 8. HALAMAN PROGRESS                                                   */
 /* ==================================================================== */
 
 async function renderProgress(app) {
@@ -1224,8 +2388,8 @@ async function renderProgress(app) {
     api.listUserLogs(state.user.id, {
       limit: 20,
       offset: history.offset,
-      sort: "tanggal",
-      order: "desc",
+      sort: history.sort,
+      order: history.order,
       mulai: history.from,
       sampai: history.to,
       keyword: history.keyword,
@@ -1242,9 +2406,11 @@ async function renderProgress(app) {
         nama: e.nama_latihan,
         label: detailLabel(e),
         kcal: num(e.WorkoutDetail?.kalori_terbakar),
+        catatan: d.catatan,
       }))
     );
     g.kcal = g.logs.reduce((s, l) => s + num(l.total_kalori), 0);
+    g.duration = g.logs.reduce((s, l) => s + num(l.durasi_menit), 0);
   }
 
   const frekuensi = new Map();
@@ -1253,6 +2419,13 @@ async function renderProgress(app) {
   const maxCount = mostLogged.length ? mostLogged[0][1] : 1;
 
   const today = todayISO();
+  const renderHistoryExercise = (exercise) => {
+    const catatan = exercise.catatan && exercise.catatan.startsWith("@") ? ` ${esc(exercise.catatan)}` : "";
+    return `<div class="fit-detail-line">
+      <span>${exEmoji(exercise.nama)} <b style="font-size:.78rem">${esc(exercise.nama)}</b></span>
+      <span class="fit-mono">${esc(exercise.label)}${catatan}</span>
+    </div>`;
+  };
 
   app.innerHTML = `
     <section class="fit-hero">
@@ -1340,6 +2513,21 @@ async function renderProgress(app) {
             ).join("")}
           </select>
         </div>
+        <div class="col-6">
+          <label class="fit-mono form-label" for="historySort">URUTKAN</label>
+          <select class="form-select fit-input" id="historySort">
+            <option value="tanggal" ${history.sort === "tanggal" ? "selected" : ""}>Tanggal</option>
+            <option value="durasi_menit" ${history.sort === "durasi_menit" ? "selected" : ""}>Durasi sesi</option>
+            <option value="total_kalori" ${history.sort === "total_kalori" ? "selected" : ""}>Kalori</option>
+          </select>
+        </div>
+        <div class="col-6">
+          <label class="fit-mono form-label" for="historyOrder">URUTAN</label>
+          <select class="form-select fit-input" id="historyOrder">
+            <option value="desc" ${history.order === "desc" ? "selected" : ""}>Terbesar / terbaru</option>
+            <option value="asc" ${history.order === "asc" ? "selected" : ""}>Terkecil / terlama</option>
+          </select>
+        </div>
       </div>
       <div class="d-flex gap-2 mt-3">
         <button class="btn fit-btn-primary" type="submit">FILTER RIWAYAT</button>
@@ -1350,27 +2538,18 @@ async function renderProgress(app) {
       groups.length
         ? groups
             .map(
-              (g) => `<div class="fit-card mb-3">
+              (g, groupIndex) => `<div class="fit-card mb-3">
                 <div class="d-flex justify-content-between align-items-start mb-2">
                   <div>
                     <div class="fit-display" style="font-size:.95rem">${fmtDateUpper(g.date)}</div>
-                    <div class="fit-mono">${g.exercises.length} exercises logged · ${Math.round(g.kcal)} kcal</div>
+                    <div class="fit-mono">${g.exercises.length} exercises · ${Math.round(g.duration)} min · ${Math.round(g.kcal)} kcal</div>
                   </div>
                   ${g.iso === today ? `<span class="fit-badge-lime">TODAY</span>` : ""}
                 </div>
-                ${g.detail
-                  .map((d) => {
-                    const catatan = d.catatan && d.catatan.startsWith("@") ? ` ${esc(d.catatan)}` : "";
-                    return (d.exercises || [])
-                      .map(
-                        (e) => `<div class="fit-detail-line">
-                          <span>${exEmoji(e.nama_latihan)} <b style="font-size:.78rem">${esc(e.nama_latihan)}</b></span>
-                          <span class="fit-mono">${esc(detailLabel(e))}${catatan}</span>
-                        </div>`
-                      )
-                      .join("");
-                  })
-                  .join("")}
+                <div class="fit-history-exercises" data-history-exercises="${groupIndex}" tabindex="0" role="region" aria-label="Daftar gerakan ${fmtDateUpper(g.date)}">
+                  ${g.exercises.slice(0, 5).map(renderHistoryExercise).join("")}
+                  ${g.exercises.length > 5 ? `<div class="fit-history-scroll-hint fit-mono" data-history-scroll-hint role="status">Gulir untuk memuat gerakan · 5 / ${g.exercises.length}</div>` : ""}
+                </div>
               </div>`
             )
             .join("")
@@ -1385,6 +2564,28 @@ async function renderProgress(app) {
 
     <a href="#/log" class="btn fit-btn-primary mt-2">+ TAMBAH SESI BARU</a>`;
 
+  groups.forEach((g, groupIndex) => {
+    const list = $(`[data-history-exercises="${groupIndex}"]`, app);
+    if (!list || g.exercises.length <= 5) return;
+
+    let renderedCount = 5;
+    list.addEventListener("scroll", () => {
+      if (list.scrollTop + list.clientHeight < list.scrollHeight - 8) return;
+
+      const nextCount = Math.min(renderedCount + 5, g.exercises.length);
+      const rows = g.exercises.slice(renderedCount, nextCount).map(renderHistoryExercise).join("");
+      list.querySelector("[data-history-scroll-hint]")?.remove();
+      list.insertAdjacentHTML("beforeend", rows);
+      renderedCount = nextCount;
+      if (renderedCount < g.exercises.length) {
+        list.insertAdjacentHTML(
+          "beforeend",
+          `<div class="fit-history-scroll-hint fit-mono" data-history-scroll-hint role="status">Gulir untuk memuat gerakan · ${renderedCount} / ${g.exercises.length}</div>`
+        );
+      }
+    });
+  });
+
   $("#historyFilters").addEventListener("submit", (e) => {
     e.preventDefault();
     history.from = $("#historyFrom").value;
@@ -1392,11 +2593,13 @@ async function renderProgress(app) {
     history.keyword = $("#historyKeyword").value.trim();
     history.equipment = $("#historyEquipment").value;
     history.body_part = $("#historyBodyPart").value;
+    history.sort = $("#historySort").value;
+    history.order = $("#historyOrder").value;
     history.offset = 0;
     renderRoute();
   });
   $("#clearHistoryFilters").addEventListener("click", () => {
-    Object.assign(history, { from: "", to: "", keyword: "", equipment: "", body_part: "", offset: 0 });
+    Object.assign(history, { from: "", to: "", keyword: "", equipment: "", body_part: "", sort: "tanggal", order: "desc", offset: 0 });
     renderRoute();
   });
   $("#historyPrevious")?.addEventListener("click", () => {
@@ -1427,6 +2630,7 @@ function bukaModalProfil() {
   $("#pfUmur").value = u.umur ?? "";
   $("#pfTinggi").value = u.tinggi_badan ?? "";
   $("#pfBerat").value = u.berat_badan ?? "";
+  $("#pfGoal").value = u.tujuan_fitness ?? "";
   $("#pfEmail").textContent = `${u.email} · ${u.is_premium ? "PREMIUM" : "FREE"}`;
   $("#pfError").textContent = "";
   $$("[data-gender]").forEach((b) => b.classList.toggle("active", b.dataset.gender === u.gender));
@@ -1456,6 +2660,7 @@ function bindProfile() {
       gender: genderAktif ? genderAktif.dataset.gender : null,
       berat_badan: angkaAtauNull($("#pfBerat").value),
       tinggi_badan: angkaAtauNull($("#pfTinggi").value),
+      tujuan_fitness: $("#pfGoal").value.trim(),
     };
 
     try {
@@ -1471,8 +2676,11 @@ function bindProfile() {
     }
   });
 
-  $("#btnLogout").addEventListener("click", () => {
+  $("#btnLogout").addEventListener("click", async () => {
+    try { await api.logout(); } catch (_) { /* tetap bersihkan sesi lokal */ }
     localStorage.removeItem(LS.user);
+    localStorage.removeItem("fitai_access_token");
+    localStorage.removeItem("fitai_refresh_token");
     state.user = null;
     state.logs = [];
     tutupModalProfil();
@@ -1490,6 +2698,21 @@ window.addEventListener("hashchange", () => {
 
 document.addEventListener("DOMContentLoaded", async () => {
   applyTheme(currentTheme());
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/service-worker.js?v=3").then((registration) => {
+      registration.addEventListener("updatefound", () => {
+        const newWorker = registration.installing;
+        newWorker?.addEventListener("statechange", () => {
+          if (newWorker.state === "installed" && navigator.serviceWorker.controller) $("#pwaUpdateBanner").hidden = false;
+        });
+      });
+    }).catch((err) => console.warn("Service worker belum aktif:", err));
+  }
+  window.addEventListener("fitai:session-expired", (event) => {
+    state.user = null;
+    state.logs = [];
+    renderAuth(event.detail?.message || "Sesi telah berakhir. Silakan masuk kembali.");
+  });
   bindShell();
   bindProfile();
   bindDemoModal();
