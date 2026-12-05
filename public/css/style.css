@@ -757,14 +757,15 @@ textarea.fit-input {
   color: var(--fit-lime);
 }
 
-/* Gerakan khusus premium untuk user free: tidak bisa dipilih */
+/* Gerakan terkunci membuka penjelasan Premium, bukan masuk ke rencana latihan. */
 .fit-ex-btn.is-locked {
-  opacity: 0.42;
-  cursor: not-allowed;
+  opacity: 0.62;
+  cursor: pointer;
 }
 
-.fit-ex-btn.is-locked:hover {
-  border-color: var(--fit-border);
+.fit-ex-btn.is-locked:hover,
+.fit-ex-btn.is-locked:focus-visible {
+  border-color: var(--fit-lime);
 }
 
 .fit-ex-ai {
@@ -854,6 +855,17 @@ textarea.fit-input {
   font-family: "IBM Plex Mono", monospace;
   font-size: 0.68rem;
   letter-spacing: 0.08em;
+}
+
+.fit-badge-button {
+  border: 0;
+  cursor: pointer;
+}
+
+.fit-badge-button:hover,
+.fit-badge-button:focus-visible {
+  background: var(--fit-lime);
+  color: #0b0b0b;
 }
 
 .fit-progress-row {

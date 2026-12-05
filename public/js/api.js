@@ -179,6 +179,11 @@ const api = {
 
   /* ------------------------------ PAYMENT -------------------------- */
   listActivePricingPlans: () => request("/payments/plans"),
+  createPaymentTransaction: (planId) =>
+    request("/payments/transaction", {
+      method: "POST",
+      body: { plan_id: planId },
+    }),
 
   /* ------------------------------ ADMIN ---------------------------- */
   adminDashboard: () => request("/admin/dashboard"),

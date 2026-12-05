@@ -1,4 +1,4 @@
-const CACHE_NAME = "fitai-shell-v8";
+const CACHE_NAME = "fitai-shell-v9";
 const APP_SHELL = [
   "/app",
   "/index.html",
@@ -27,6 +27,21 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.pathname.startsWith("/api/")) return;
+
+  if (url.pathname === "/js/api.js" || url.pathname === "/js/app.js") {
+    event.respondWith(
+      fetch(request).then(async (response) => {
+        if (response.ok && url.origin === self.location.origin) {
+          const cache = await caches.open(CACHE_NAME);
+          await cache.put(request, response.clone());
+        }
+        return response;
+      }).catch(() =>
+        caches.match(request).then((cached) => cached || caches.match("/app"))
+      )
+    );
+    return;
+  }
 
   event.respondWith(
     caches.match(request).then((cached) => {

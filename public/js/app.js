@@ -23,6 +23,7 @@ const LS = { user: "fitai_user_id", theme: "fitai_theme" };
 
 const state = {
   user: null,
+  pendingPremiumScroll: false,
   logs: [], // ringkasan: { id, tanggal, total_kalori, catatan }
   details: {}, // logId -> log lengkap (dengan exercises + kolom pivot)
   exercises: [],
@@ -121,6 +122,28 @@ function toast(message, variant = "success") {
   el.classList.remove("text-bg-success", "text-bg-danger", "text-bg-dark");
   el.classList.add(variant === "danger" ? "text-bg-danger" : variant === "info" ? "text-bg-dark" : "text-bg-success");
   bootstrap.Toast.getOrCreateInstance(el, { delay: 3200 }).show();
+}
+
+function showPremiumUpsell(reason = "Upgrade untuk membuka program latihan AI yang lebih personal.") {
+  if (isPremiumActive()) return;
+  $("#premiumUpsellReason").textContent = reason;
+  bootstrap.Modal.getOrCreateInstance($("#modalPremiumUpgrade")).show();
+}
+
+function bindPremiumUpsell() {
+  const modal = $("#modalPremiumUpgrade");
+  $("#btnPremiumPlans").addEventListener("click", () => {
+    state.pendingPremiumScroll = true;
+  });
+  modal.addEventListener("hidden.bs.modal", () => {
+    if (!state.pendingPremiumScroll) return;
+    if (currentRoute() === "home") {
+      state.pendingPremiumScroll = false;
+      $("#premiumUpgradeCard")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    location.hash = "#/home";
+  });
 }
 
 const spinnerBlock = (label = "Memuat data…") =>
@@ -253,6 +276,10 @@ async function renderRoute() {
   window.scrollTo({ top: 0, behavior: "smooth" });
   try {
     await ROUTES[route](app);
+    if (state.pendingPremiumScroll && $("#premiumUpgradeCard")) {
+      state.pendingPremiumScroll = false;
+      $("#premiumUpgradeCard").scrollIntoView({ behavior: "smooth", block: "center" });
+    }
   } catch (err) {
     app.innerHTML = errorBlock(err.message || "Gagal memuat halaman");
     $("#btnRetry")?.addEventListener("click", renderRoute);
@@ -662,7 +689,7 @@ async function renderHome(app) {
       ${u.gender ? `GENDER: ${esc(u.gender).toUpperCase()}` : "GENDER: BELUM DIISI"} · UMUR: ${umur || "—"} · ${u.is_premium ? `PREMIUM ✦${u.premium_expires_at ? ` · BERAKHIR ${esc(String(u.premium_expires_at).slice(0, 10))}` : ""}` : "FREE"}
     </p>
 
-    ${u.role === "user" ? `<section class="fit-card mt-3">
+    ${u.role === "user" ? `<section class="fit-card mt-3" id="premiumUpgradeCard">
       <p class="fit-mono mb-1">${u.is_premium ? "PERPANJANG PREMIUM" : "UPGRADE KE PREMIUM"}</p>
       <p class="mb-2">${u.is_premium ? "Perpanjangan akan ditambahkan setelah masa aktif yang sedang berjalan." : "Buka rekomendasi AI dan pemetaan equipment custom."}</p>
       ${activePlans.data.length ? `<div class="d-flex flex-wrap gap-2">
@@ -1339,8 +1366,10 @@ async function renderLog(app) {
             // Kartu = div[role=button] agar tombol ▶ di dalamnya tidak jadi
             // <button> di dalam <button> (HTML invalid + tidak bisa di-tab).
             return `<div class="fit-ex-btn ${terpilih ? "active" : ""} ${terkunci ? "is-locked" : ""} ${aksiContohAI ? "has-ai-action" : ""}"
-                         data-id="${e.id}" role="button" tabindex="${terkunci ? -1 : 0}"
-                         aria-pressed="${terpilih}" ${terkunci ? "aria-disabled='true' title='Khusus premium'" : ""}>
+                         data-id="${e.id}" role="button" tabindex="0"
+                         ${terkunci
+                           ? `title="${esc(e.nama_latihan)} khusus Premium. Klik untuk melihat paket." aria-label="${esc(e.nama_latihan)} terkunci. Klik untuk melihat paket Premium."`
+                           : `aria-pressed="${terpilih}"`}>
                       <span class="ex-emoji">${terkunci ? "🔒" : exEmoji(e.nama_latihan)}</span>
                       <span>${esc(e.nama_latihan)}<small class="fit-mono d-block">${e.mode_latihan === "timed" ? "TIMER" : "REPETISI"} · ${esc(labelEquipment(e.equipment))} · ${esc(labelBodyPart(e.body_part))}</small></span>
                       ${aksiContohAI}
@@ -1488,7 +1517,14 @@ async function renderLog(app) {
     }
 
     const btn = e.target.closest("[data-id]");
-    if (!btn || timer.active || btn.classList.contains("is-locked")) return;
+    if (!btn || timer.active) return;
+    if (btn.classList.contains("is-locked")) {
+      const exercise = state.exercises.find((item) => item.id === Number(btn.dataset.id));
+      showPremiumUpsell(
+        `${exercise?.nama_latihan || "Gerakan ini"} khusus Premium. Upgrade untuk membuka latihan eksklusif, rekomendasi AI personal, dan pemetaan alat yang lebih lengkap.`
+      );
+      return;
+    }
     const id = Number(btn.dataset.id);
     // Multi-select: satu sesi bisa berisi beberapa gerakan sekaligus.
     if (state.draft.selectedIds.includes(id)) {
@@ -1511,7 +1547,7 @@ async function renderLog(app) {
   $("#exercisePicker")?.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" && e.key !== " ") return;
     const btn = e.target.closest("[data-id]");
-    if (!btn || timer.active || btn.classList.contains("is-locked")) return;
+    if (!btn || timer.active) return;
     e.preventDefault();
     btn.click();
   });
@@ -1707,7 +1743,10 @@ async function renderCoach(app) {
         <p class="fit-mono mb-1">POWERED BY GEMINI</p>
         <h1 class="fit-display fit-page-title">AI COACH</h1>
       </div>
-      <span class="fit-badge-lime">${state.user.is_premium ? "PREMIUM ✦" : "FREE"}</span>
+      ${isPremiumActive()
+        ? `<span class="fit-badge-lime">PREMIUM ✦</span>`
+        : `<button type="button" class="fit-badge-lime fit-badge-button" id="btnCoachPremium"
+             aria-haspopup="dialog" aria-controls="modalPremiumUpgrade" title="Lihat manfaat Premium">FREE</button>`}
     </section>
 
     <div class="fit-card">
@@ -1776,6 +1815,7 @@ async function renderCoach(app) {
   $("#coachGoal").addEventListener("input", (e) => (c.goal = e.target.value));
   $("#coachNote").addEventListener("input", (e) => (c.note = e.target.value));
   $("#btnGenerate").addEventListener("click", () => generatePlan(app));
+  $("#btnCoachPremium")?.addEventListener("click", () => showPremiumUpsell());
 
   bindLogGerakan(app);
 }
@@ -2716,6 +2756,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   bindShell();
   bindProfile();
   bindDemoModal();
+  bindPremiumUpsell();
 
   const id = localStorage.getItem(LS.user);
   if (!id) {

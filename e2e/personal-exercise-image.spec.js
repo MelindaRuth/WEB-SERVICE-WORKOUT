@@ -166,3 +166,57 @@ test("Free user gets a Premium upsell instead of a generation action", async ({ 
   await expect(page.getByRole("button", { name: "AI · PREMIUM ✦", exact: true })).toBeVisible();
   await expect(page.locator("[data-generate-personal-image]")).toHaveCount(0);
 });
+
+test("Free badge opens Premium benefits and takes the user to the package offer", async ({ page }) => {
+  await signInAs(page, false);
+  await page.goto("/app#/coach");
+
+  await page.getByRole("button", { name: "FREE", exact: true }).click();
+  const modal = page.locator("#modalPremiumUpgrade");
+  await expect(modal).toBeVisible();
+  await expect(modal).toContainText("Program AI yang disesuaikan dengan tujuan dan profilmu");
+  await expect(modal).toContainText("Pemetaan alat latihan yang lebih lengkap");
+
+  await page.getByRole("button", { name: "LIHAT PAKET PREMIUM" }).click();
+  const packageOffer = page.locator("#premiumUpgradeCard");
+  await expect(packageOffer).toBeVisible();
+  await expect(packageOffer).toContainText("UPGRADE KE PREMIUM");
+});
+
+test("Clicking or keyboard-activating a locked exercise opens the Premium upsell without selecting it", async ({ page }) => {
+  await signInAs(page, false);
+  await page.route("**/api/v1/exercises**", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        status: "success",
+        total: 1,
+        data: [{
+          id: 7,
+          nama_latihan: "Dragon Flag",
+          kategori: "core",
+          equipment: "bodyweight",
+          body_part: "core",
+          mode_latihan: "repetition",
+          is_premium_only: true,
+          media: [],
+        }],
+      }),
+    });
+  });
+
+  await page.goto("/app#/log");
+  const exercise = page.locator('[data-id="7"]');
+  await expect(exercise).toHaveAttribute("tabindex", "0");
+  await exercise.click();
+
+  const modal = page.locator("#modalPremiumUpgrade");
+  await expect(modal).toBeVisible();
+  await expect(modal).toContainText("Dragon Flag khusus Premium");
+  await expect(exercise).not.toHaveClass(/\bactive\b/);
+
+  await page.getByRole("button", { name: "LANJUT GRATIS" }).click();
+  await exercise.focus();
+  await page.keyboard.press("Enter");
+  await expect(modal).toBeVisible();
+});
