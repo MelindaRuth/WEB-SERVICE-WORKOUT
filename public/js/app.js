@@ -20,6 +20,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 const LS = { user: "fitai_user_id", theme: "fitai_theme" };
+const HISTORY_PAGE_SIZE = 10;
 
 const state = {
   user: null,
@@ -2756,7 +2757,7 @@ async function renderProgress(app) {
   const [stat, logList] = await Promise.all([
     api.getStatistik(state.user.id, { mulai: history.from, sampai: history.to }),
     api.listUserLogs(state.user.id, {
-      limit: 20,
+      limit: HISTORY_PAGE_SIZE,
       offset: history.offset,
       sort: history.sort,
       order: history.order,
@@ -2926,10 +2927,10 @@ async function renderProgress(app) {
         : `<div class="fit-card text-center py-4"><p class="fit-mono mb-0">${logList.total ? "Tidak ada sesi yang cocok dengan filter." : "Belum ada sesi tersimpan."}</p></div>`
     }
 
-    ${logList.total > 20 ? `<div class="d-flex align-items-center justify-content-between mt-2">
+    ${logList.total > HISTORY_PAGE_SIZE ? `<div class="d-flex align-items-center justify-content-between mt-2">
       <button class="btn fit-chip" id="historyPrevious" ${history.offset === 0 ? "disabled" : ""}>← SEBELUMNYA</button>
       <span class="fit-mono">${history.offset + 1}–${Math.min(history.offset + logList.data.length, logList.total)} / ${logList.total}</span>
-      <button class="btn fit-chip" id="historyNext" ${history.offset + 20 >= logList.total ? "disabled" : ""}>SELANJUTNYA →</button>
+      <button class="btn fit-chip" id="historyNext" ${history.offset + HISTORY_PAGE_SIZE >= logList.total ? "disabled" : ""}>SELANJUTNYA →</button>
     </div>` : `<p class="fit-mono mt-2">${logList.total} sesi</p>`}
 
     <a href="#/log" class="btn fit-btn-primary mt-2">+ TAMBAH SESI BARU</a>`;
@@ -2973,11 +2974,11 @@ async function renderProgress(app) {
     renderRoute();
   });
   $("#historyPrevious")?.addEventListener("click", () => {
-    history.offset = Math.max(0, history.offset - 20);
+    history.offset = Math.max(0, history.offset - HISTORY_PAGE_SIZE);
     renderRoute();
   });
   $("#historyNext")?.addEventListener("click", () => {
-    history.offset += 20;
+    history.offset += HISTORY_PAGE_SIZE;
     renderRoute();
   });
 }

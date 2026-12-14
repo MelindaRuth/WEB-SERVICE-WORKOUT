@@ -259,3 +259,81 @@ test("workout history renders exercise details in batches of five while scrollin
     { exercise_id: 2, set: 1, durasi_detik: 1 },
   ]);
 });
+
+test("session history displays ten sessions per page and paginates server results", async ({ page }) => {
+  let historyRequest;
+  await page.addInitScript(() => {
+    localStorage.setItem("fitai_user_id", "21");
+    localStorage.setItem("fitai_access_token", "test-user-token");
+  });
+  await page.route("**/api/v1/users/21", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        status: "success",
+        data: { id: 21, nama: "Demo User", username: "demo", role: "user", is_premium: false, workout_logs: [] },
+      }),
+    });
+  });
+  await page.route("**/api/v1/workout-logs/statistik**", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        status: "success",
+        data: { total_sesi: 25, gerakan_divariasikan: 1, total_kalori: 250, rata_kalori_per_sesi: 10 },
+      }),
+    });
+  });
+  await page.route("**/api/v1/users/21/workout-logs**", async (route) => {
+    historyRequest = new URL(route.request().url());
+    const limit = Number(historyRequest.searchParams.get("limit"));
+    const offset = Number(historyRequest.searchParams.get("offset"));
+    const total = 25;
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        status: "success",
+        total,
+        limit,
+        offset,
+        data: Array.from({ length: Math.max(0, Math.min(limit, total - offset)) }, (_, index) => {
+          const id = offset + index + 1;
+          return {
+            id,
+            tanggal: new Date(Date.UTC(2026, 0, id)).toISOString().slice(0, 10),
+            total_kalori: 10,
+            durasi_menit: 5,
+            catatan: null,
+          };
+        }),
+      }),
+    });
+  });
+  await page.route(/\/api\/v1\/workout-logs\/\d+$/, async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ status: "success", data: { id: Number(new URL(route.request().url()).pathname.split("/").pop()), exercises: [] } }),
+    });
+  });
+
+  await page.goto("/app#/progress");
+  await expect(page.locator("[data-history-exercises]")).toHaveCount(10);
+  expect(historyRequest.searchParams.get("limit")).toBe("10");
+  await expect(page.getByText("1–10 / 25")).toBeVisible();
+
+  await page.getByRole("button", { name: "SELANJUTNYA →" }).click();
+  await expect.poll(() => historyRequest?.searchParams.get("offset")).toBe("10");
+  await expect(page.locator("[data-history-exercises]")).toHaveCount(10);
+  await expect(page.getByText("11–20 / 25")).toBeVisible();
+
+  await page.getByRole("button", { name: "SELANJUTNYA →" }).click();
+  await expect.poll(() => historyRequest?.searchParams.get("offset")).toBe("20");
+  await expect(page.locator("[data-history-exercises]")).toHaveCount(5);
+  await expect(page.getByText("21–25 / 25")).toBeVisible();
+  await expect(page.getByRole("button", { name: "SELANJUTNYA →" })).toBeDisabled();
+
+  await page.getByRole("button", { name: "← SEBELUMNYA" }).click();
+  await expect.poll(() => historyRequest?.searchParams.get("offset")).toBe("10");
+  await expect(page.locator("[data-history-exercises]")).toHaveCount(10);
+  await expect(page.getByText("11–20 / 25")).toBeVisible();
+});
