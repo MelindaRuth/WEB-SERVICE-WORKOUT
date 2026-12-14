@@ -191,6 +191,7 @@ alat kustom.
 
 Admin menggunakan JWT terpisah dari status Premium:
 
+- Setelah login, akun ber-role Admin langsung masuk ke Dashboard Admin; navigasi workout pengguna biasa disembunyikan dan rute pengguna diarahkan kembali ke Dashboard.
 - `POST /api/v1/users/login` — mengembalikan `access_token`; refresh token hanya di HttpOnly cookie
 - `POST /api/v1/users/refresh` — rotasi refresh cookie dan memperbarui access token
 - `GET /api/v1/admin/dashboard` — menerima `start_date` dan `end_date` (`YYYY-MM-DD`), serta `granularity` (`day`, `week`, atau `month`); mengembalikan ringkasan, tren, pendapatan per mata uang, dan lima exercise terpopuler. Tanpa parameter, laporan mencakup 30 hari terakhir. Dashboard Admin menyediakan ekspor CSV dan JSON saja.

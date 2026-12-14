@@ -242,11 +242,16 @@ navigator.serviceWorker?.addEventListener("controllerchange", () => window.locat
 
 function updateTopbar() {
   if (!state.user) return;
+  const isAdmin = state.user.role === "admin";
   $("#avatarLetter").textContent = (state.user.username || state.user.nama || "F").slice(0, 1).toUpperCase();
   $("#topStreak").textContent = hitungStreak(state.logs);
   $$(".admin-only").forEach((item) => {
-    item.hidden = state.user.role !== "admin";
+    item.hidden = !isAdmin;
   });
+  $$(".user-only").forEach((item) => {
+    item.hidden = isAdmin;
+  });
+  $("#topStreak").parentElement.hidden = isAdmin;
 }
 
 /* ==================================================================== */
@@ -269,6 +274,10 @@ const currentRoute = () => {
 
 async function renderRoute() {
   const route = currentRoute();
+  if (state.user?.role === "admin" && route !== "admin") {
+    location.hash = "#/admin/dashboard";
+    return;
+  }
   $$("#bottomnav .nav-item").forEach((a) => a.classList.toggle("active", a.dataset.route === route));
   $$("#desktopSidebar .nav-item").forEach((a) => a.classList.toggle("active", a.dataset.route === route));
   const app = $("#app");
@@ -568,7 +577,7 @@ async function masukUser(id) {
     error: null,
   };
   await loadUser(id);
-  location.hash = "#/home";
+  location.hash = state.user.role === "admin" ? "#/admin/dashboard" : "#/home";
   await renderRoute();
   toast(`Halo, ${state.user.username || state.user.nama}! 👋`);
 }
@@ -3060,7 +3069,7 @@ window.addEventListener("hashchange", () => {
 document.addEventListener("DOMContentLoaded", async () => {
   applyTheme(currentTheme());
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/service-worker.js?v=5").then((registration) => {
+    navigator.serviceWorker.register("/service-worker.js?v=6").then((registration) => {
       registration.addEventListener("updatefound", () => {
         const newWorker = registration.installing;
         newWorker?.addEventListener("statechange", () => {

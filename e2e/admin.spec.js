@@ -106,8 +106,14 @@ test("admin can login and open management panels", async ({ page }) => {
   await page.getByRole("button", { name: "MASUK" }).click();
 
   await expect(page.getByText("FITAI").first()).toBeVisible();
-  await page.goto("/app#/admin/dashboard");
+  await expect(page).toHaveURL(/#\/admin\/dashboard$/);
   await expect(page.getByText("CONTROL CENTER")).toBeVisible();
+  await expect(page.locator("#desktopSidebar .admin-only")).toBeVisible();
+  await expect(page.locator("#desktopSidebar .user-only").first()).toBeHidden();
+  await expect(page.locator("#bottomnav .user-only").first()).toBeHidden();
+
+  await page.goto("/app#/home");
+  await expect(page).toHaveURL(/#\/admin\/dashboard$/);
 
   await page.goto("/app#/admin/equipments");
   await expect(page.getByRole("button", { name: "+ TAMBAH" })).toBeVisible();
