@@ -186,7 +186,7 @@ const api = {
     }),
 
   /* ------------------------------ ADMIN ---------------------------- */
-  adminDashboard: () => request("/admin/dashboard"),
+  adminDashboard: (query) => request("/admin/dashboard", { query }),
   adminListAuditLogs: (query) => request("/admin/audit-logs", { query }),
   adminListUsers: (query) => request("/admin/users", { query }),
   adminUpdateUser: (id, body) => request(`/admin/users/${id}`, { method: "PATCH", body }),

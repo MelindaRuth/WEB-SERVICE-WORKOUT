@@ -1,4 +1,4 @@
-const CACHE_NAME = "fitai-shell-v9";
+const CACHE_NAME = "fitai-shell-v11";
 const APP_SHELL = [
   "/app",
   "/index.html",

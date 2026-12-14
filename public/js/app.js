@@ -1951,6 +1951,11 @@ const ADMIN_TABS = [
   ["audit", "AUDIT LOG"],
 ];
 const ADMIN_PAGE_SIZE = 10;
+const adminDashboardFilters = {
+  start_date: toISO(addDays(new Date(), -29)),
+  end_date: todayISO(),
+  granularity: "day",
+};
 const adminUserFilters = { keyword: "", role: "", premium: "", includeDeleted: false, offset: 0 };
 const adminEquipmentFilters = { offset: 0 };
 const adminExerciseFilters = { keyword: "", category: "", sort: "nama_latihan", order: "asc", offset: 0 };
@@ -2065,24 +2070,297 @@ function showAdminDetails(title, content) {
 }
 
 async function renderAdminDashboard(panel) {
-  const res = await api.adminDashboard();
+  const res = await api.adminDashboard(adminDashboardFilters);
   const d = res.data;
+  const report = d.report;
+  const formatNumber = (value) => new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 }).format(Number(value) || 0);
+  const formatCurrency = ({ currency, amount }) =>
+    new Intl.NumberFormat("id-ID", { style: "currency", currency }).format(Number(amount) || 0);
   const cards = [
-    ["USER", d.total_users],
+    ["TOTAL PENGGUNA", d.total_users],
     ["FREE", d.free_users],
-    ["PREMIUM", d.premium_users],
+    ["PREMIUM AKTIF", d.active_premium_users],
     ["ADMIN", d.admin_users],
     ["EXERCISES", d.total_exercises],
     ["EQUIPMENT", d.total_equipments],
   ];
+  const summaryCards = [
+    ["PENGGUNA BARU", report.summary.new_users],
+    ["PENGGUNA AKTIF", report.summary.active_users],
+    ["SESI WORKOUT", report.summary.workout_sessions],
+    ["RATA-RATA SESI / PENGGUNA AKTIF", report.summary.average_sessions_per_active_user],
+    ["ESTIMASI KALORI", `${formatNumber(report.summary.estimated_calories_burned)} kcal`],
+    ["TRANSAKSI BERHASIL", report.summary.paid_transactions],
+  ];
+  const revenueText = report.summary.revenue_by_currency.length
+    ? report.summary.revenue_by_currency.map(formatCurrency).join(" · ")
+    : "0";
+  const visibleTrend = report.trend.slice(-100);
+  const reportCurrencies = [...new Set(report.trend.flatMap((row) => row.revenue_by_currency.map((entry) => entry.currency)))];
   panel.innerHTML = `
+    <section class="fit-card mb-3">
+      <form id="adminDashboardFilters">
+        <div class="row g-2 align-items-end">
+          <div class="col-6 col-md-3"><label class="fit-mono form-label" for="adminReportStart">DARI</label><input id="adminReportStart" class="form-control fit-input" type="date" value="${esc(report.period.start_date)}" required></div>
+          <div class="col-6 col-md-3"><label class="fit-mono form-label" for="adminReportEnd">SAMPAI</label><input id="adminReportEnd" class="form-control fit-input" type="date" value="${esc(report.period.end_date)}" required></div>
+          <div class="col-6 col-md-2"><label class="fit-mono form-label" for="adminReportGranularity">KELOMPOK</label>
+            <select id="adminReportGranularity" class="form-select fit-input">
+              <option value="day" ${report.period.granularity === "day" ? "selected" : ""}>Harian</option>
+              <option value="week" ${report.period.granularity === "week" ? "selected" : ""}>Mingguan</option>
+              <option value="month" ${report.period.granularity === "month" ? "selected" : ""}>Bulanan</option>
+            </select>
+          </div>
+          <div class="col-6 col-md-4 d-flex gap-2 fit-report-actions">
+            <button type="submit" class="btn fit-btn-primary">TERAPKAN</button>
+            <button type="button" class="btn fit-chip" id="adminReportCsv">EKSPOR CSV</button>
+            <button type="button" class="btn fit-chip" id="adminReportJson">EKSPOR JSON</button>
+          </div>
+        </div>
+        <p class="fit-mono mt-2 mb-0">Laporan hanya diekspor, tidak mengubah atau mengimpor data. Kalori merupakan estimasi.</p>
+      </form>
+    </section>
+    <h2 class="fit-section-title">RINGKASAN SAAT INI</h2>
     <div class="fit-admin-stat-grid">
       ${cards.map(([label, value]) => `<div class="fit-card"><p class="fit-mono mb-1">${label}</p><div class="fit-stat-value">${value}</div></div>`).join("")}
     </div>
     <div class="row g-3 mt-1">
       <div class="col-md-6"><div class="fit-card"><p class="fit-mono mb-1">WORKOUT LOG</p><div class="fit-stat-value">${d.total_workout_logs}</div></div></div>
       <div class="col-md-6"><div class="fit-card"><p class="fit-mono mb-1">TRANSAKSI PAID</p><div class="fit-stat-value">${d.paid_transactions}</div></div></div>
+    </div>
+    <h2 class="fit-section-title">LAPORAN PERIODE · ${esc(report.period.start_date)} — ${esc(report.period.end_date)}</h2>
+    <div class="fit-admin-stat-grid">
+      ${summaryCards.map(([label, value]) => `<div class="fit-card"><p class="fit-mono mb-1">${label}</p><div class="fit-stat-value">${formatNumber(value)}</div></div>`).join("")}
+      <div class="fit-card"><p class="fit-mono mb-1">PENDAPATAN KOTOR</p><div class="fit-stat-value">${esc(revenueText)}</div></div>
+    </div>
+    <h2 class="fit-section-title">VISUALISASI LAPORAN</h2>
+    <div class="fit-report-chart-grid">
+      <section class="fit-card fit-report-chart-card">
+        <h3 class="fit-report-chart-title">PENGGUNA</h3>
+        <div class="fit-report-legend">
+          <span><i class="fit-report-legend-new"></i>Pengguna baru</span>
+          <span><i class="fit-report-legend-active"></i>Pengguna aktif</span>
+        </div>
+        ${renderAdminLineChart(visibleTrend)}
+      </section>
+      <section class="fit-card fit-report-chart-card">
+        <h3 class="fit-report-chart-title">SESI WORKOUT</h3>
+        <p class="fit-mono fit-report-chart-note">30 periode terakhir · arahkan ke batang untuk detail</p>
+        ${renderAdminBarChart(visibleTrend, (row) => row.workout_sessions, formatNumber, "Grafik sesi workout")}
+      </section>
+      <section class="fit-card fit-report-chart-card">
+        <h3 class="fit-report-chart-title">PENDAPATAN KOTOR</h3>
+        <p class="fit-mono fit-report-chart-note">Setiap mata uang ditampilkan terpisah.</p>
+        ${reportCurrencies.length ? reportCurrencies.map((currency) => {
+    const currencyTrend = visibleTrend.map((row) => ({
+      ...row,
+      chart_amount: row.revenue_by_currency.find((entry) => entry.currency === currency)?.amount || 0,
+    }));
+    return `<h4 class="fit-report-currency">${esc(currency)}</h4>${renderAdminBarChart(
+      currencyTrend,
+      (row) => row.chart_amount,
+      (amount) => formatCurrency({ currency, amount }),
+      `Grafik pendapatan ${currency}`,
+    )}`;
+  }).join("") : `<p class="fit-mono fit-report-empty">Belum ada pendapatan pada periode ini.</p>`}
+      </section>
+      <section class="fit-card fit-report-chart-card">
+        <h3 class="fit-report-chart-title">LATIHAN TERPOPULER</h3>
+        ${renderAdminExerciseChart(report.top_exercises, formatNumber)}
+      </section>
+    </div>
+    <h2 class="fit-section-title">TREN ${report.period.granularity === "day" ? "HARIAN" : report.period.granularity === "week" ? "MINGGUAN" : "BULANAN"}</h2>
+    <div class="fit-card fit-admin-table-wrap">
+      <div class="fit-report-table-wrap">
+        <table class="table table-sm align-middle mb-0 fit-report-table">
+          <thead><tr><th>PERIODE</th><th>PENGGUNA BARU</th><th>AKTIF</th><th>SESI</th><th>EST. KCAL</th><th>TRANSAKSI</th><th>PENDAPATAN</th></tr></thead>
+          <tbody>${visibleTrend.length ? visibleTrend.map((row) => `<tr>
+            <td>${esc(row.period_start)}${row.period_end !== row.period_start ? ` — ${esc(row.period_end)}` : ""}</td>
+            <td>${formatNumber(row.new_users)}</td><td>${formatNumber(row.active_users)}</td>
+            <td>${formatNumber(row.workout_sessions)}</td><td>${formatNumber(row.estimated_calories)}</td>
+            <td>${formatNumber(row.paid_transactions)}</td>
+            <td>${row.revenue_by_currency.length ? esc(row.revenue_by_currency.map(formatCurrency).join(" · ")) : "—"}</td>
+          </tr>`).join("") : `<tr><td colspan="7" class="fit-mono">Tidak ada aktivitas pada rentang ini.</td></tr>`}</tbody>
+        </table>
+      </div>
+      ${report.trend.length > visibleTrend.length ? `<p class="fit-mono p-2 mb-0">Menampilkan 100 periode terakhir. Ekspor memuat seluruh periode.</p>` : ""}
     </div>`;
+
+  $("#adminDashboardFilters").addEventListener("submit", (event) => {
+    event.preventDefault();
+    adminDashboardFilters.start_date = $("#adminReportStart").value;
+    adminDashboardFilters.end_date = $("#adminReportEnd").value;
+    adminDashboardFilters.granularity = $("#adminReportGranularity").value;
+    renderRoute();
+  });
+  $("#adminReportCsv").addEventListener("click", () => downloadAdminReport("csv", d));
+  $("#adminReportJson").addEventListener("click", () => downloadAdminReport("json", d));
+}
+
+function renderAdminLineChart(rows) {
+  const data = rows.slice(-30);
+  const series = [
+    { key: "new_users", label: "Pengguna baru", color: "var(--fit-lime)" },
+    { key: "active_users", label: "Pengguna aktif", color: "#54d8d0" },
+  ];
+  const maxValue = Math.max(1, ...data.flatMap((row) => series.map((line) => Number(row[line.key]) || 0)));
+  const left = 54;
+  const top = 18;
+  const width = 680;
+  const height = 190;
+  const x = (index) => data.length < 2 ? left + width / 2 : left + (index / (data.length - 1)) * width;
+  const y = (value) => top + height - ((Number(value) || 0) / maxValue) * height;
+  const ticks = [...new Set([0, Math.ceil(maxValue / 2), maxValue])];
+  const xTickIndexes = [...new Set([0, Math.floor((data.length - 1) / 2), data.length - 1])];
+  if (!data.length || !data.some((row) => series.some((line) => Number(row[line.key]) > 0))) {
+    return `<p class="fit-mono fit-report-empty">Belum ada aktivitas pengguna pada periode ini.</p>`;
+  }
+
+  return `<svg class="fit-report-svg" viewBox="0 0 760 260" role="img" aria-label="Grafik pengguna baru dan aktif">
+    ${ticks.map((tick) => `<g>
+      <line class="fit-report-gridline" x1="${left}" y1="${y(tick)}" x2="${left + width}" y2="${y(tick)}"></line>
+      <text class="fit-report-axis-label" x="${left - 10}" y="${y(tick) + 4}" text-anchor="end">${new Intl.NumberFormat("id-ID").format(tick)}</text>
+    </g>`).join("")}
+    ${series.map((line) => {
+    const points = data.map((row, index) => `${x(index).toFixed(1)},${y(row[line.key]).toFixed(1)}`).join(" ");
+    return `<g>
+      <polyline class="fit-report-line" stroke="${line.color}" points="${points}"></polyline>
+      ${data.map((row, index) => `<circle class="fit-report-point" fill="${line.color}" cx="${x(index).toFixed(1)}" cy="${y(row[line.key]).toFixed(1)}" r="3.5">
+        <title>${esc(row.period_start)}${row.period_end !== row.period_start ? ` — ${esc(row.period_end)}` : ""} · ${esc(line.label)}: ${Number(row[line.key]) || 0}</title>
+      </circle>`).join("")}
+    </g>`;
+  }).join("")}
+    ${xTickIndexes.map((index) => `<text class="fit-report-axis-label" x="${x(index)}" y="${top + height + 24}" text-anchor="${index === 0 ? "start" : index === data.length - 1 ? "end" : "middle"}">${esc(data[index].period_start)}</text>`).join("")}
+  </svg>`;
+}
+
+function renderAdminBarChart(rows, getValue, formatValue, ariaLabel) {
+  const data = rows.slice(-30);
+  const values = data.map((row) => Number(getValue(row)) || 0);
+  const maxValue = Math.max(1, ...values);
+  const left = 54;
+  const top = 18;
+  const width = 680;
+  const height = 190;
+  const slot = width / Math.max(data.length, 1);
+  const barWidth = Math.min(28, slot * 0.62);
+  const y = (value) => top + height - ((Number(value) || 0) / maxValue) * height;
+  const ticks = [...new Set([0, Math.ceil(maxValue / 2), maxValue])];
+  const xTickIndexes = [...new Set([0, Math.floor((data.length - 1) / 2), data.length - 1])];
+  if (!data.length || !values.some((value) => value > 0)) {
+    return `<p class="fit-mono fit-report-empty">Belum ada data untuk digambarkan.</p>`;
+  }
+
+  return `<svg class="fit-report-svg" viewBox="0 0 760 260" role="img" aria-label="${esc(ariaLabel)}">
+    ${ticks.map((tick) => `<g>
+      <line class="fit-report-gridline" x1="${left}" y1="${y(tick)}" x2="${left + width}" y2="${y(tick)}"></line>
+      <text class="fit-report-axis-label" x="${left - 10}" y="${y(tick) + 4}" text-anchor="end">${esc(formatValue(tick))}</text>
+    </g>`).join("")}
+    ${data.map((row, index) => {
+    const value = values[index];
+    const barHeight = (value / maxValue) * height;
+    const barX = left + index * slot + (slot - barWidth) / 2;
+    const label = `${row.period_start}${row.period_end !== row.period_start ? ` — ${row.period_end}` : ""}`;
+    return `<rect class="fit-report-bar" x="${barX.toFixed(1)}" y="${(top + height - barHeight).toFixed(1)}" width="${barWidth.toFixed(1)}" height="${Math.max(barHeight, 1).toFixed(1)}" rx="3">
+      <title>${esc(label)} · ${esc(formatValue(value))}</title>
+    </rect>`;
+  }).join("")}
+    ${xTickIndexes.map((index) => `<text class="fit-report-axis-label" x="${left + index * slot + slot / 2}" y="${top + height + 24}" text-anchor="${index === 0 ? "start" : index === data.length - 1 ? "end" : "middle"}">${esc(data[index].period_start)}</text>`).join("")}
+  </svg>`;
+}
+
+function renderAdminExerciseChart(exercises, formatNumber) {
+  if (!exercises.length) return `<p class="fit-mono fit-report-empty">Belum ada latihan pada periode ini.</p>`;
+  const maxUsage = Math.max(1, ...exercises.map((exercise) => Number(exercise.usage_count) || 0));
+  return `<div class="fit-report-exercise-chart" role="img" aria-label="Grafik lima latihan terpopuler">
+    ${exercises.map((exercise, index) => {
+    const usage = Number(exercise.usage_count) || 0;
+    const percentage = (usage / maxUsage) * 100;
+    return `<div class="fit-report-exercise-row">
+      <div class="fit-report-exercise-label"><span>${index + 1}. ${esc(exercise.name)}</span><b>${formatNumber(usage)}</b></div>
+      <div class="fit-report-exercise-track"><span style="width:${percentage.toFixed(1)}%"></span></div>
+    </div>`;
+  }).join("")}
+  </div>`;
+}
+
+function downloadAdminReport(format, data) {
+  const { report } = data;
+  const generatedAt = new Date().toISOString();
+  const filenameBase = `fitai-admin-report-${report.period.start_date}-${report.period.end_date}`;
+  let content;
+  let mimeType;
+
+  if (format === "json") {
+    content = JSON.stringify({ report_type: "fitai_admin_statistics", generated_at: generatedAt, ...data }, null, 2);
+    mimeType = "application/json;charset=utf-8";
+  } else {
+    const header = [
+      "schema_version", "generated_at", "timezone", "period_type",
+      "period_start", "period_end", "metric_key", "metric_value", "unit",
+      "currency", "dimension_key", "dimension_value", "dimension_label",
+    ];
+    const rows = [];
+    const addRow = (periodType, periodStart, periodEnd, key, value, unit, currency = "", dimensionKey = "", dimensionValue = "", dimensionLabel = "") => {
+      rows.push([
+        report.schema_version, generatedAt, report.timezone, periodType,
+        periodStart, periodEnd, key, value, unit, currency,
+        dimensionKey, dimensionValue, dimensionLabel,
+      ]);
+    };
+    const range = report.period;
+    [
+      ["registered_users", data.total_users, "users"],
+      ["free_users", data.free_users, "users"],
+      ["active_premium_users", data.active_premium_users, "users"],
+      ["admin_users", data.admin_users, "users"],
+      ["catalog_exercises", data.total_exercises, "exercises"],
+      ["catalog_equipment", data.total_equipments, "equipment"],
+      ["all_time_workout_sessions", data.total_workout_logs, "sessions"],
+      ["all_time_paid_transactions", data.paid_transactions, "transactions"],
+    ].forEach(([key, value, unit]) => addRow("snapshot", range.end_date, range.end_date, key, value, unit));
+    [
+      ["new_users", report.summary.new_users, "users"],
+      ["active_users", report.summary.active_users, "users"],
+      ["workout_sessions", report.summary.workout_sessions, "sessions"],
+      ["average_sessions_per_active_user", report.summary.average_sessions_per_active_user, "sessions_per_user"],
+      ["estimated_calories_burned", report.summary.estimated_calories_burned, "kcal_estimate"],
+      ["paid_transactions", report.summary.paid_transactions, "transactions"],
+    ].forEach(([key, value, unit]) => addRow("range", range.start_date, range.end_date, key, value, unit));
+    (report.summary.revenue_by_currency.length ? report.summary.revenue_by_currency : [{ currency: "", amount: 0 }])
+      .forEach(({ currency, amount }) => addRow("range", range.start_date, range.end_date, "gross_revenue", amount, "currency_amount", currency));
+    report.trend.forEach((period) => {
+      [
+        ["new_users", period.new_users, "users"],
+        ["active_users", period.active_users, "users"],
+        ["workout_sessions", period.workout_sessions, "sessions"],
+        ["average_sessions_per_active_user", period.average_sessions_per_active_user, "sessions_per_user"],
+        ["estimated_calories_burned", period.estimated_calories, "kcal_estimate"],
+        ["paid_transactions", period.paid_transactions, "transactions"],
+      ].forEach(([key, value, unit]) => addRow(range.granularity, period.period_start, period.period_end, key, value, unit));
+      (period.revenue_by_currency.length ? period.revenue_by_currency : [{ currency: "", amount: 0 }])
+        .forEach(({ currency, amount }) => addRow(range.granularity, period.period_start, period.period_end, "gross_revenue", amount, "currency_amount", currency));
+    });
+    report.top_exercises.forEach((exercise) => addRow(
+      "range", range.start_date, range.end_date, "exercise_usage_count", exercise.usage_count,
+      "uses", "", "exercise_id", exercise.exercise_id, exercise.name,
+    ));
+    const escapeCsv = (value) => {
+      const rawText = String(value ?? "");
+      const text = /^[=+\-@\t\r]/.test(rawText) ? `'${rawText}` : rawText;
+      return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+    };
+    content = `\uFEFF${[header, ...rows].map((row) => row.map(escapeCsv).join(",")).join("\r\n")}`;
+    mimeType = "text/csv;charset=utf-8";
+  }
+
+  const url = URL.createObjectURL(new Blob([content], { type: mimeType }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${filenameBase}.${format}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 async function renderAdminAudit(panel) {
@@ -2782,7 +3060,7 @@ window.addEventListener("hashchange", () => {
 document.addEventListener("DOMContentLoaded", async () => {
   applyTheme(currentTheme());
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/service-worker.js?v=3").then((registration) => {
+    navigator.serviceWorker.register("/service-worker.js?v=5").then((registration) => {
       registration.addEventListener("updatefound", () => {
         const newWorker = registration.installing;
         newWorker?.addEventListener("statechange", () => {

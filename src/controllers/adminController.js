@@ -8,6 +8,7 @@ const {
   PaymentTransaction,
   AdminActionLog,
   ExerciseMedia,
+  sequelize,
 } = require("../models");
 const fs = require("fs");
 const path = require("path");
@@ -26,17 +27,217 @@ const audit = async (req, action, entityType, entityId, beforeData, afterData) =
   });
 
 const dashboard = async (req, res) => {
-  const [totalUsers, freeUsers, premiumUsers, adminUsers, totalExercises, totalEquipments, totalLogs, paidTransactions] =
-    await Promise.all([
-      User.count(),
-      User.count({ where: { is_premium: false } }),
-      User.count({ where: { is_premium: true } }),
-      User.count({ where: { role: "admin" } }),
-      Exercise.count(),
-      Equipment.count(),
-      WorkoutLog.count(),
-      PaymentTransaction.count({ where: { status: { [Op.in]: ["settlement", "capture"] } } }),
-    ]);
+  const validDate = (value) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value || "")) return false;
+    const date = new Date(`${value}T00:00:00.000Z`);
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  };
+  const formatDate = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  const today = new Date();
+  const defaultEnd = formatDate(today);
+  const defaultStartDate = new Date(today);
+  defaultStartDate.setDate(defaultStartDate.getDate() - 29);
+  const startDate = req.query.start_date || formatDate(defaultStartDate);
+  const endDate = req.query.end_date || defaultEnd;
+  const granularity = req.query.granularity || "day";
+
+  if (!validDate(startDate) || !validDate(endDate) || startDate > endDate) {
+    return res.status(400).json({
+      status: "fail",
+      message: "Rentang laporan harus memakai tanggal YYYY-MM-DD yang valid dan tanggal mulai tidak boleh melewati tanggal akhir.",
+    });
+  }
+  if (!["day", "week", "month"].includes(granularity)) {
+    return res.status(400).json({
+      status: "fail",
+      message: "Granularitas laporan harus salah satu dari: day, week, month.",
+    });
+  }
+
+  const periodExpression = (column) => {
+    if (granularity === "week") {
+      return `DATE_FORMAT(DATE_SUB(DATE(${column}), INTERVAL WEEKDAY(${column}) DAY), '%Y-%m-%d')`;
+    }
+    if (granularity === "month") return `DATE_FORMAT(${column}, '%Y-%m-01')`;
+    return `DATE_FORMAT(${column}, '%Y-%m-%d')`;
+  };
+  const dateWindow = {
+    start_date: startDate,
+    end_date: endDate,
+    start_datetime: `${startDate} 00:00:00`,
+    end_datetime: `${endDate} 00:00:00`,
+  };
+  const trendSql = `
+    SELECT period_start,
+      SUM(new_users) AS new_users,
+      SUM(active_users) AS active_users,
+      SUM(workout_sessions) AS workout_sessions,
+      SUM(estimated_calories) AS estimated_calories
+    FROM (
+      SELECT ${periodExpression("created_at")} AS period_start,
+        COUNT(*) AS new_users, 0 AS active_users, 0 AS workout_sessions, 0 AS estimated_calories
+      FROM users
+      WHERE deleted_at IS NULL AND created_at >= :start_datetime AND created_at < DATE_ADD(:end_datetime, INTERVAL 1 DAY)
+      GROUP BY period_start
+      UNION ALL
+      SELECT ${periodExpression("tanggal")} AS period_start,
+        0 AS new_users, COUNT(DISTINCT user_id) AS active_users, COUNT(*) AS workout_sessions,
+        COALESCE(SUM(total_kalori), 0) AS estimated_calories
+      FROM workout_logs
+      WHERE tanggal >= :start_date AND tanggal <= :end_date
+      GROUP BY period_start
+    ) AS report_activity
+    GROUP BY period_start
+    ORDER BY period_start ASC`;
+  const revenueSql = `
+    SELECT ${periodExpression("paid_at")} AS period_start, currency,
+      COUNT(*) AS paid_transactions, COALESCE(SUM(amount_snapshot), 0) AS gross_revenue
+    FROM payment_transactions
+    WHERE status IN ('settlement', 'capture') AND paid_at IS NOT NULL
+      AND paid_at >= :start_datetime AND paid_at < DATE_ADD(:end_datetime, INTERVAL 1 DAY)
+    GROUP BY period_start, currency
+    ORDER BY period_start ASC, currency ASC`;
+  const topExercisesSql = `
+    SELECT e.id AS exercise_id, e.nama_latihan, COUNT(*) AS usage_count
+    FROM workout_details AS wd
+    INNER JOIN workout_logs AS wl ON wl.id = wd.workout_log_id
+    INNER JOIN exercises AS e ON e.id = wd.exercise_id
+    WHERE wl.tanggal >= :start_date AND wl.tanggal <= :end_date
+    GROUP BY e.id, e.nama_latihan
+    ORDER BY usage_count DESC, e.nama_latihan ASC
+    LIMIT 5`;
+  const paidStatus = { [Op.in]: ["settlement", "capture"] };
+  const activePremiumWhere = {
+    is_premium: true,
+    [Op.or]: [{ premium_expires_at: null }, { premium_expires_at: { [Op.gt]: today } }],
+  };
+
+  const [
+    totalUsers,
+    freeUsers,
+    premiumUsers,
+    activePremiumUsers,
+    adminUsers,
+    totalExercises,
+    totalEquipments,
+    totalLogs,
+    paidTransactions,
+    periodActiveUsers,
+    trendRows,
+    revenueRows,
+    topExercises,
+  ] = await Promise.all([
+    User.count(),
+    User.count({ where: { is_premium: false } }),
+    User.count({ where: { is_premium: true } }),
+    User.count({ where: activePremiumWhere }),
+    User.count({ where: { role: "admin" } }),
+    Exercise.count(),
+    Equipment.count(),
+    WorkoutLog.count(),
+    PaymentTransaction.count({ where: { status: paidStatus } }),
+    WorkoutLog.count({
+      distinct: true,
+      col: "user_id",
+      where: { tanggal: { [Op.between]: [startDate, endDate] } },
+    }),
+    sequelize.query(trendSql, { replacements: dateWindow, type: sequelize.Sequelize.QueryTypes.SELECT }),
+    sequelize.query(revenueSql, { replacements: dateWindow, type: sequelize.Sequelize.QueryTypes.SELECT }),
+    sequelize.query(topExercisesSql, { replacements: dateWindow, type: sequelize.Sequelize.QueryTypes.SELECT }),
+  ]);
+
+  const addDays = (dateString, days) => {
+    const date = new Date(`${dateString}T00:00:00.000Z`);
+    date.setUTCDate(date.getUTCDate() + days);
+    return date.toISOString().slice(0, 10);
+  };
+  const periodUsers = trendRows.reduce((total, row) => total + (Number(row.new_users) || 0), 0);
+  const periodWorkoutSessions = trendRows.reduce((total, row) => total + (Number(row.workout_sessions) || 0), 0);
+  const periodCalories = trendRows.reduce((total, row) => total + (Number(row.estimated_calories) || 0), 0);
+  const trend = new Map(trendRows.map((row) => [String(row.period_start).slice(0, 10), {
+    period_start: String(row.period_start).slice(0, 10),
+    new_users: Number(row.new_users) || 0,
+    active_users: Number(row.active_users) || 0,
+    workout_sessions: Number(row.workout_sessions) || 0,
+    estimated_calories: Number(row.estimated_calories) || 0,
+    paid_transactions: 0,
+    revenue_by_currency: [],
+  }]));
+  const totalRevenueByCurrency = new Map();
+  for (const row of revenueRows) {
+    const period = String(row.period_start).slice(0, 10);
+    const entry = trend.get(period) || {
+      period_start: period,
+      new_users: 0,
+      active_users: 0,
+      workout_sessions: 0,
+      estimated_calories: 0,
+      paid_transactions: 0,
+      revenue_by_currency: [],
+    };
+    const transactionCount = Number(row.paid_transactions) || 0;
+    const amount = Number(row.gross_revenue) || 0;
+    entry.paid_transactions += transactionCount;
+    entry.revenue_by_currency.push({ currency: row.currency, amount });
+    trend.set(period, entry);
+    totalRevenueByCurrency.set(row.currency, (totalRevenueByCurrency.get(row.currency) || 0) + amount);
+  }
+
+  const periodEndForBucket = (periodStart) => {
+    let bucketEnd = periodStart;
+    if (granularity === "week") bucketEnd = addDays(periodStart, 6);
+    if (granularity === "month") {
+      const monthStart = new Date(`${periodStart}T00:00:00.000Z`);
+      bucketEnd = new Date(Date.UTC(monthStart.getUTCFullYear(), monthStart.getUTCMonth() + 1, 0)).toISOString().slice(0, 10);
+    }
+    return bucketEnd > endDate ? endDate : bucketEnd;
+  };
+  const firstBucketDate = new Date(`${startDate}T00:00:00.000Z`);
+  if (granularity === "week") firstBucketDate.setUTCDate(firstBucketDate.getUTCDate() - ((firstBucketDate.getUTCDay() + 6) % 7));
+  if (granularity === "month") firstBucketDate.setUTCDate(1);
+  let bucketStart = firstBucketDate.toISOString().slice(0, 10);
+  const trendData = [];
+  while (bucketStart <= endDate) {
+    const row = trend.get(bucketStart) || {
+      period_start: bucketStart,
+      new_users: 0,
+      active_users: 0,
+      workout_sessions: 0,
+      estimated_calories: 0,
+      paid_transactions: 0,
+      revenue_by_currency: [],
+    };
+    const bucketEnd = periodEndForBucket(bucketStart);
+    trendData.push({
+      ...row,
+      period_start: bucketStart < startDate ? startDate : bucketStart,
+      period_end: bucketEnd,
+      average_sessions_per_active_user: row.active_users
+        ? Number((row.workout_sessions / row.active_users).toFixed(2))
+        : 0,
+    });
+
+    if (granularity === "day") {
+      bucketStart = addDays(bucketStart, 1);
+    } else if (granularity === "week") {
+      bucketStart = addDays(bucketStart, 7);
+    } else {
+      const nextMonth = new Date(`${bucketStart}T00:00:00.000Z`);
+      nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
+      bucketStart = nextMonth.toISOString().slice(0, 10);
+    }
+  }
+  const summary = {
+    new_users: Number(periodUsers) || 0,
+    active_users: Number(periodActiveUsers) || 0,
+    workout_sessions: Number(periodWorkoutSessions) || 0,
+    average_sessions_per_active_user: periodActiveUsers
+      ? Number((periodWorkoutSessions / periodActiveUsers).toFixed(2))
+      : 0,
+    estimated_calories_burned: Number(periodCalories) || 0,
+    paid_transactions: revenueRows.reduce((total, row) => total + (Number(row.paid_transactions) || 0), 0),
+    revenue_by_currency: [...totalRevenueByCurrency.entries()].map(([currency, amount]) => ({ currency, amount })),
+  };
 
   return res.status(200).json({
     status: "success",
@@ -49,6 +250,19 @@ const dashboard = async (req, res) => {
       total_equipments: totalEquipments,
       total_workout_logs: totalLogs,
       paid_transactions: paidTransactions,
+      active_premium_users: activePremiumUsers,
+      report: {
+        schema_version: 1,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+        period: { start_date: startDate, end_date: endDate, granularity },
+        summary,
+        trend: trendData,
+        top_exercises: topExercises.map((row) => ({
+          exercise_id: Number(row.exercise_id),
+          name: row.nama_latihan,
+          usage_count: Number(row.usage_count) || 0,
+        })),
+      },
     },
   });
 };
