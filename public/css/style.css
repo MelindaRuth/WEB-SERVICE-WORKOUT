@@ -549,6 +549,20 @@ textarea.fit-input {
   gap: 10px;
 }
 
+.fit-admin-list-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.fit-admin-list-header > .fit-btn-primary {
+  width: auto;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .fit-admin-table-wrap {
   padding: 0;
   overflow: hidden;

@@ -54,8 +54,14 @@ const dashboard = async (req, res) => {
 };
 
 const listEquipments = async (req, res) => {
-  const equipments = await Equipment.findAll({ order: [["sort_order", "ASC"], ["name", "ASC"]] });
-  return res.status(200).json({ status: "success", data: equipments });
+  const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 10);
+  const offset = Math.max(Number(req.query.offset) || 0, 0);
+  const { count, rows } = await Equipment.findAndCountAll({
+    limit,
+    offset,
+    order: [["sort_order", "ASC"], ["name", "ASC"]],
+  });
+  return res.status(200).json({ status: "success", total: count, limit, offset, data: rows });
 };
 
 const createEquipment = async (req, res) => {
@@ -219,8 +225,8 @@ const restoreUserAdmin = async (req, res) => {
 };
 
 const listExercisesAdmin = async (req, res) => {
-  const limit = Math.min(Number(req.query.limit) || 100, 100);
-  const offset = Number(req.query.offset) || 0;
+  const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 10);
+  const offset = Math.max(Number(req.query.offset) || 0, 0);
   const where = {};
   if (req.query.keyword) where.nama_latihan = { [Op.like]: `%${String(req.query.keyword).trim()}%` };
   if (req.query.category) where.kategori = req.query.category;
@@ -352,13 +358,17 @@ const listAuditLogs = async (req, res) => {
       "entity_type",
       "entity_id",
       "ip_address",
-      ["createdAt", "created_at"],
+      "createdAt",
     ],
     limit,
     offset,
     order: [["createdAt", "DESC"]],
   });
-  return res.status(200).json({ status: "success", total: count, limit, offset, data: rows });
+  const data = rows.map((row) => {
+    const { createdAt, ...entry } = row.get({ plain: true });
+    return { ...entry, created_at: createdAt };
+  });
+  return res.status(200).json({ status: "success", total: count, limit, offset, data });
 };
 
 const generateExerciseImage = async (req, res) => {

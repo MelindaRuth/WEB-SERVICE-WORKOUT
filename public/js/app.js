@@ -1950,8 +1950,10 @@ const ADMIN_TABS = [
   ["pricing", "PRICING"],
   ["audit", "AUDIT LOG"],
 ];
+const ADMIN_PAGE_SIZE = 10;
 const adminUserFilters = { keyword: "", role: "", premium: "", includeDeleted: false, offset: 0 };
-const adminExerciseFilters = { keyword: "", category: "", sort: "nama_latihan", order: "asc" };
+const adminEquipmentFilters = { offset: 0 };
+const adminExerciseFilters = { keyword: "", category: "", sort: "nama_latihan", order: "asc", offset: 0 };
 
 async function renderAdmin(app) {
   if (state.user?.role !== "admin") {
@@ -2208,16 +2210,37 @@ async function updateAdminUser(id, body) {
 }
 
 async function renderAdminEquipments(panel) {
-  const res = await api.adminListEquipments();
+  const res = await api.adminListEquipments({
+    limit: ADMIN_PAGE_SIZE,
+    offset: adminEquipmentFilters.offset,
+  });
+  if (!res.data.length && adminEquipmentFilters.offset >= res.total && res.total > 0) {
+    adminEquipmentFilters.offset = Math.floor((res.total - 1) / ADMIN_PAGE_SIZE) * ADMIN_PAGE_SIZE;
+    await renderAdminEquipments(panel);
+    return;
+  }
   panel.innerHTML = `
-    <div class="d-flex justify-content-between align-items-center mb-3"><h2 class="fit-section-title mb-0">EQUIPMENT</h2><button class="btn fit-btn-primary" id="adminAddEquipment">+ TAMBAH</button></div>
+    <div class="fit-admin-list-header mb-3"><h2 class="fit-section-title mb-0">EQUIPMENT</h2><button class="btn fit-btn-primary" id="adminAddEquipment">+ TAMBAH</button></div>
     <div class="fit-card fit-admin-table-wrap">
-      ${res.data.map((e) => `<div class="fit-admin-row">
+      ${res.data.length ? res.data.map((e) => `<div class="fit-admin-row">
         <div><b>${esc(e.icon)} ${esc(e.name)}</b><div class="fit-mono">${esc(e.slug)} · ${esc(e.category)} · ${e.is_active ? "AKTIF" : "NONAKTIF"}</div></div>
         <div class="d-flex gap-2"><button class="btn fit-chip" data-edit-equipment="${e.id}">EDIT</button><button class="btn fit-chip" data-delete-equipment="${e.id}">HAPUS</button></div>
-      </div>`).join("")}
+      </div>`).join("") : `<p class="fit-mono mb-0">Belum ada equipment.</p>`}
     </div>`;
 
+  panel.insertAdjacentHTML("beforeend", `<div class="d-flex justify-content-between align-items-center mt-3">
+    <button class="btn fit-chip" id="adminEquipmentsPrevious" ${adminEquipmentFilters.offset === 0 ? "disabled" : ""}>← SEBELUMNYA</button>
+    <span class="fit-mono">${res.total ? adminEquipmentFilters.offset + 1 : 0}–${Math.min(adminEquipmentFilters.offset + res.data.length, res.total)} / ${res.total}</span>
+    <button class="btn fit-chip" id="adminEquipmentsNext" ${adminEquipmentFilters.offset + ADMIN_PAGE_SIZE >= res.total ? "disabled" : ""}>SELANJUTNYA →</button>
+  </div>`);
+  $("#adminEquipmentsPrevious").addEventListener("click", () => {
+    adminEquipmentFilters.offset = Math.max(0, adminEquipmentFilters.offset - ADMIN_PAGE_SIZE);
+    renderRoute();
+  });
+  $("#adminEquipmentsNext").addEventListener("click", () => {
+    adminEquipmentFilters.offset += ADMIN_PAGE_SIZE;
+    renderRoute();
+  });
   $("#adminAddEquipment").addEventListener("click", () => openEquipmentModal());
   $$("[data-edit-equipment]", panel).forEach((b) => b.addEventListener("click", () => openEquipmentModal(res.data.find((e) => e.id === Number(b.dataset.editEquipment)))));
   $$("[data-delete-equipment]", panel).forEach((b) => b.addEventListener("click", () => deleteEquipmentConfirm(Number(b.dataset.deleteEquipment))));
@@ -2258,14 +2281,20 @@ async function deleteEquipmentConfirm(id) {
 
 async function renderAdminExercises(panel) {
   const res = await api.adminListExercises({
-    limit: 100,
+    limit: ADMIN_PAGE_SIZE,
+    offset: adminExerciseFilters.offset,
     category: adminExerciseFilters.category,
     keyword: adminExerciseFilters.keyword,
     sort: adminExerciseFilters.sort,
     order: adminExerciseFilters.order,
   });
+  if (!res.data.length && adminExerciseFilters.offset >= res.total && res.total > 0) {
+    adminExerciseFilters.offset = Math.floor((res.total - 1) / ADMIN_PAGE_SIZE) * ADMIN_PAGE_SIZE;
+    await renderAdminExercises(panel);
+    return;
+  }
   panel.innerHTML = `
-    <div class="d-flex justify-content-between align-items-center mb-3"><h2 class="fit-section-title mb-0">EXERCISES</h2><button class="btn fit-btn-primary" id="adminAddExercise">+ TAMBAH</button></div>
+    <div class="fit-admin-list-header mb-3"><h2 class="fit-section-title mb-0">EXERCISES</h2><button class="btn fit-btn-primary" id="adminAddExercise">+ TAMBAH</button></div>
     <form class="fit-card mb-3" id="adminExerciseFilters">
       <div class="row g-2">
         <div class="col-md-4"><label class="fit-mono form-label" for="adminExerciseKeyword">CARI</label><input id="adminExerciseKeyword" class="form-control fit-input" value="${esc(adminExerciseFilters.keyword)}" placeholder="Nama exercise"></div>
@@ -2276,7 +2305,7 @@ async function renderAdminExercises(panel) {
       </div>
     </form>
     <div class="fit-card fit-admin-table-wrap">
-      ${res.data.map((e) => `<div class="fit-admin-row">
+      ${res.data.length ? res.data.map((e) => `<div class="fit-admin-row">
         <div><b>${esc(e.nama_latihan)}</b><div class="fit-mono">${esc(e.kategori)} · ${esc(e.mode_latihan === "timed" ? "berdurasi" : "repetisi")} · ${esc(e.equipment)} · ${esc(e.body_part)} · ${num(e.kalori_per_menit)} kcal/m</div></div>
         <div class="d-flex gap-2">
           <button class="btn fit-chip" data-media-exercise="${e.id}">MEDIA</button>
@@ -2284,14 +2313,28 @@ async function renderAdminExercises(panel) {
           <button class="btn fit-chip" data-edit-exercise="${e.id}">EDIT</button>
           <button class="btn fit-chip" data-delete-exercise="${e.id}">HAPUS</button>
         </div>
-      </div>`).join("")}
+      </div>`).join("") : `<p class="fit-mono mb-0">Belum ada exercise yang cocok.</p>`}
     </div>`;
+  panel.insertAdjacentHTML("beforeend", `<div class="d-flex justify-content-between align-items-center mt-3">
+    <button class="btn fit-chip" id="adminExercisesPrevious" ${adminExerciseFilters.offset === 0 ? "disabled" : ""}>← SEBELUMNYA</button>
+    <span class="fit-mono">${res.total ? adminExerciseFilters.offset + 1 : 0}–${Math.min(adminExerciseFilters.offset + res.data.length, res.total)} / ${res.total}</span>
+    <button class="btn fit-chip" id="adminExercisesNext" ${adminExerciseFilters.offset + ADMIN_PAGE_SIZE >= res.total ? "disabled" : ""}>SELANJUTNYA →</button>
+  </div>`);
+  $("#adminExercisesPrevious").addEventListener("click", () => {
+    adminExerciseFilters.offset = Math.max(0, adminExerciseFilters.offset - ADMIN_PAGE_SIZE);
+    renderRoute();
+  });
+  $("#adminExercisesNext").addEventListener("click", () => {
+    adminExerciseFilters.offset += ADMIN_PAGE_SIZE;
+    renderRoute();
+  });
   $("#adminExerciseFilters").addEventListener("submit", (event) => {
     event.preventDefault();
     adminExerciseFilters.keyword = $("#adminExerciseKeyword").value.trim();
     adminExerciseFilters.category = $("#adminExerciseCategory").value;
     adminExerciseFilters.sort = $("#adminExerciseSort").value;
     adminExerciseFilters.order = $("#adminExerciseOrder").value;
+    adminExerciseFilters.offset = 0;
     renderRoute();
   });
   $("#adminAddExercise").addEventListener("click", openExerciseModal);

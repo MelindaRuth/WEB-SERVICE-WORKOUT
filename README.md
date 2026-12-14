@@ -197,6 +197,7 @@ Admin menggunakan JWT terpisah dari status Premium:
 - `GET/PATCH/DELETE /api/v1/admin/users` (filter, soft-delete, restore, payment & workout history)
 - `GET/POST/PATCH/DELETE /api/v1/admin/equipments`
 - `GET/POST/PATCH/DELETE /api/v1/admin/exercises`
+- Daftar equipment dan exercise memakai pagination: `limit` maksimal 10 (default 10) dan `offset`; response daftar menyertakan `total`.
 - `POST /api/v1/admin/exercises/:id/generate-image` — generate gambar exercise via Cloudflare Workers AI; hasil disimpan sebagai media utama dan audit log
 - `GET/POST /api/v1/admin/exercises/:id/media` — lihat atau upload media
 - `GET/POST/PATCH/DELETE /api/v1/admin/pricing-plans`
