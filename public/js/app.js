@@ -242,6 +242,7 @@ $("#btnPwaUpdate")?.addEventListener("click", () => {
 navigator.serviceWorker?.addEventListener("controllerchange", () => window.location.reload());
 
 function updateTopbar() {
+  $("#topbarActions").hidden = !state.user;
   if (!state.user) return;
   const isAdmin = state.user.role === "admin";
   $("#avatarLetter").textContent = (state.user.username || state.user.nama || "F").slice(0, 1).toUpperCase();
@@ -381,6 +382,7 @@ function alertAuth(pesan, jenis = "danger") {
 }
 
 function renderAuth(message, tab = "login") {
+  updateTopbar();
   $("#bottomnav").hidden = true;
   $("#btnSidebar").hidden = true;
   setSidebarOpen(false);

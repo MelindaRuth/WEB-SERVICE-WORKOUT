@@ -60,9 +60,11 @@ test("user sees weekly activity estimate and can sort history by duration", asyn
   });
 
   await page.goto("/app");
+  await expect(page.locator("#topbarActions")).toBeHidden();
   await page.getByPlaceholder("email@contoh.com").fill("demo@fitai.local");
   await page.getByPlaceholder("••••••••").fill("password123");
   await page.getByRole("button", { name: "MASUK" }).click();
+  await expect(page.locator("#topbarActions")).toBeVisible();
   await expect(page.getByText("ESTIMASI AKTIVITAS 7 HARI")).toBeVisible();
   await expect(page.getByText("613 kcal")).toBeVisible();
 

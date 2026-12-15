@@ -104,6 +104,10 @@ body {
   gap: 10px;
 }
 
+.fit-topbar-right[hidden] {
+  display: none;
+}
+
 .fit-streak-pill {
   font-size: 0.85rem;
   color: var(--fit-text-dim);
