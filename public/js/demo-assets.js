@@ -42,6 +42,16 @@ const DEMO_ASSETS = {
     src: `${DEMO_FOLDER}/_sample-squat.svg`,
     note: "Contoh sementara (animasi placeholder). Ganti dengan GIF/MP4 gerakan squat yang sebenarnya.",
   },
+  "muscle up ring": {
+    src: `${DEMO_FOLDER}/premium-muscle-up.svg`,
+    type: "image",
+    note: "Ilustrasi preview premium sementara, bukan panduan teknik gerakan.",
+  },
+  "dragon flag": {
+    src: `${DEMO_FOLDER}/premium-dragon-flag.svg`,
+    type: "image",
+    note: "Ilustrasi preview premium sementara, bukan panduan teknik gerakan.",
+  },
 
   // Contoh entri yang bisa langsung ditiru:
   // "dumbbell curl": { src: `${DEMO_FOLDER}/dumbbell-curl.gif` },
@@ -59,19 +69,38 @@ const demoSlug = (nama) =>
 
 const adalahVideo = (src) =>
   DEMO_VIDEO_EXT.includes(String(src).split("?")[0].split(".").pop().toLowerCase());
+const tipeMediaDemo = (src) => {
+  if (adalahVideo(src)) return "video";
+  return String(src).split("?")[0].toLowerCase().endsWith(".gif") ? "gif" : "image";
+};
 
 /**
  * Cari aset demo untuk satu gerakan.
- * @returns {{src:string, type:"gif"|"video", poster?:string, credit?:string, note?:string}|null}
+ * @returns {{src:string, type:"gif"|"video"|"image", poster?:string, credit?:string, note?:string}|null}
  */
-function resolveDemoAsset(namaLatihan) {
+function resolveDemoAsset(namaLatihan, exercise = null) {
   const nama = String(namaLatihan || "").trim().toLowerCase();
   const slug = demoSlug(namaLatihan);
   if (!slug) return null;
 
+  const media = Array.isArray(exercise?.media)
+    ? exercise.media.find((item) => item?.url && item.media_type)
+    : exercise?.media;
+  if (media?.url) {
+    return {
+      src: media.url,
+      type: media.media_type === "video" || media.media_type === "gif"
+        ? media.media_type
+        : tipeMediaDemo(media.url),
+      poster: media.thumbnail_url || undefined,
+      credit: media.credit || undefined,
+      private: Boolean(media.is_personal),
+    };
+  }
+
   const entri = DEMO_ASSETS[nama] || DEMO_ASSETS[slug] || null;
   if (entri && entri.src) {
-    return { ...entri, type: entri.type || (adalahVideo(entri.src) ? "video" : "gif") };
+    return { ...entri, type: entri.type || tipeMediaDemo(entri.src) };
   }
 
   // Jalur konvensi: tidak perlu menulis kode, cukup taruh file di folder demo.
@@ -79,7 +108,7 @@ function resolveDemoAsset(namaLatihan) {
   return {
     src: kandidat[0],
     kandidatSrc: kandidat, // dipakai UI untuk mencoba ekstensi lain saat onerror
-    type: adalahVideo(kandidat[0]) ? "video" : "gif",
+    type: tipeMediaDemo(kandidat[0]),
     dariKonvensi: true,
   };
 }
@@ -115,8 +144,8 @@ async function pilihAsetDemoTersedia(kandidat = []) {
  * Isi rak/modal demo untuk satu gerakan (async: probe file dulu).
  * @returns {Promise<string>} markup HTML media atau placeholder
  */
-async function isiDemo(namaLatihan, { besar = false } = {}) {
-  const aset = resolveDemoAsset(namaLatihan);
+async function isiDemo(namaLatihan, { besar = false, exercise = null } = {}) {
+  const aset = resolveDemoAsset(namaLatihan, exercise);
   if (!aset) return templateDemoPlaceholder(namaLatihan);
 
   let src = aset.src;
@@ -124,10 +153,22 @@ async function isiDemo(namaLatihan, { besar = false } = {}) {
     const tersedia = await pilihAsetDemoTersedia(aset.kandidatSrc);
     if (!tersedia) return templateDemoPlaceholder(namaLatihan);
     src = tersedia;
+  } else if (aset.private) {
+    src = await api.getPrivateMediaObjectUrl(src);
   }
-  return templateDemoMedia({ ...aset, src, type: adalahVideo(src) ? "video" : "gif" }, namaLatihan, {
+
+  return templateDemoMedia({ ...aset, src, type: aset.type || tipeMediaDemo(src) }, namaLatihan, {
     besar,
   });
+}
+
+function templateDemoLoadError(namaLatihan) {
+  return `
+    <div class="fit-demo-media-wrap is-empty" data-demo-nama="${esc(namaLatihan)}">
+      <div class="fit-demo-empty">
+        <p class="fit-mono mb-0">MEDIA PRIBADI TIDAK DAPAT DIMUAT</p>
+      </div>
+    </div>`;
 }
 
 /** Markup media (img/gif atau video) + placeholder cadangan. */
@@ -151,7 +192,7 @@ function templateDemoMedia(aset, namaLatihan, { besar = false } = {}) {
          data-demo-nama="${esc(namaLatihan)}"
          data-kandidat="${esc((aset.kandidatSrc || []).join(","))}">
       ${media}
-      <span class="fit-demo-type">${aset.type === "video" ? "▶ VIDEO" : "◉ GIF"}</span>
+      <span class="fit-demo-type">${aset.type === "video" ? "▶ VIDEO" : aset.type === "gif" ? "◉ GIF" : "▧ IMAGE"}</span>
       ${
         aset.note || aset.credit
           ? `<div class="fit-demo-note">${esc(aset.note || aset.credit)}</div>`
@@ -176,4 +217,8 @@ function templateDemoPlaceholder(namaLatihan, emoji, slug) {
         </p>
       </div>
     </div>`;
+}
+
+if (typeof module !== "undefined" && module.exports) {
+    module.exports = { demoSlug, resolveDemoAsset, isiDemo, templateDemoLoadError };
 }

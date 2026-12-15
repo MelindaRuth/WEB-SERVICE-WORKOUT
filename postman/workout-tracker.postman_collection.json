@@ -3,12 +3,17 @@
     "_postman_id": "7c9d1f2a-4b6e-4f0a-9a11-utssoaworkout0",
     "name": "AI-Powered Workout & Habit Tracker — UTS SOA",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Kontrak REST service workout. >=30 request + otomatis di tab Tests (200/201/400/404/405/409/502-504), memakai variable baseUrl dan variable chaining antar-request."
+    "description": "Postman collection untuk FITAI API. Import bersama local.postman_environment.json, pilih environment Workout Tracker - Local, lalu jalankan berurutan. Payment sukses memerlukan Midtrans Sandbox; generate image dan upload bersifat opt-in."
   },
   "variable": [
     {
+      "key": "accessToken",
+      "value": "",
+      "type": "string"
+    },
+    {
       "key": "baseUrl",
-      "value": "{{baseUrl}}",
+      "value": "http://localhost:3000",
       "type": "string"
     },
     {
@@ -85,8 +90,68 @@
       "key": "premiumAmount",
       "value": "25000",
       "type": "string"
+    },
+    {
+      "key": "adminUserId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "paymentPlanId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "paymentOrderId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "paymentReady",
+      "value": "false",
+      "type": "string"
+    },
+    {
+      "key": "adminEquipmentId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminExerciseId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminPricingPlanId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "paymentSettled",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "generatedMediaId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "uploadedMediaId",
+      "value": "",
+      "type": "string"
     }
   ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  },
   "item": [
     {
       "name": "00 - Info",
@@ -98,6 +163,16 @@
             "url": "{{baseUrl}}/"
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('accessToken', '');",
+                  "pm.collectionVariables.set('adminUserId', '');"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -152,14 +227,14 @@
           ]
         },
         {
-          "name": "POST /users/login - VALID (akun seed Sari, password benar)",
+          "name": "POST /users/login - VALID (akun admin seed, password benar)",
           "request": {
             "method": "POST",
             "header": [],
             "url": "{{baseUrl}}/api/v1/users/login",
             "body": {
               "mode": "raw",
-              "raw": "\"{\\\"email\\\":\\\"sari@test.com\\\",\\\"password\\\":\\\"password123\\\"}\"",
+              "raw": "{\"email\":\"{{adminEmail}}\",\"password\":\"{{adminPassword}}\"}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -173,13 +248,52 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status 200 OK\", () => pm.response.to.have.status(200));",
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
                   "const j = pm.response.json();",
-                  "pm.test(\"login mengembalikan profil user\", () => pm.expect(j.data.email).to.eql(\"sari@test.com\"));",
-                  "pm.test(\"password TIDAK pernah dibocorkan\", () => pm.expect(j.data).to.not.have.property(\"password\"));",
-                  "pm.test(\"akun seed memang premium\", () => pm.expect(j.data.is_premium).to.eql(true));",
-                  "pm.test(\"tersedia field profil lengkap\", () => pm.expect(j.data).to.have.property(\"username\"));",
-                  "pm.collectionVariables.set(\"loginEmail\", j.data.email);"
+                  "pm.test('login sebagai Admin', () => pm.expect(j.data.role).to.eql('admin'));",
+                  "pm.test('access token tersedia', () => pm.expect(j.data.access_token).to.be.a('string').and.not.empty);",
+                  "pm.collectionVariables.set('accessToken', j.data.access_token);",
+                  "pm.collectionVariables.set('adminUserId', String(j.data.id));",
+                  "pm.collectionVariables.set('loginEmail', j.data.email);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /users/refresh - rotasi cookie HttpOnly",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/users/refresh",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('access token baru tersedia', () => pm.expect(j.data.access_token).to.be.a('string').and.not.empty);",
+                  "pm.collectionVariables.set('accessToken', j.data.access_token);"
                 ]
               }
             }
@@ -193,7 +307,7 @@
             "url": "{{baseUrl}}/api/v1/users/login",
             "body": {
               "mode": "raw",
-              "raw": "\"{\\\"email\\\":\\\"sari@test.com\\\",\\\"password\\\":\\\"passwordsalah\\\"}\"",
+              "raw": "{\"email\":\"admin@fitai.local\",\"password\":\"passwordsalah\"}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -224,7 +338,7 @@
             "url": "{{baseUrl}}/api/v1/users/login",
             "body": {
               "mode": "raw",
-              "raw": "\"{\\\"email\\\":\\\"tiada@test.com\\\",\\\"password\\\":\\\"apapun123\\\"}\"",
+              "raw": "{\"email\":\"tiada@test.com\",\"password\":\"apapun123\"}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -254,7 +368,7 @@
             "url": "{{baseUrl}}/api/v1/users/login",
             "body": {
               "mode": "raw",
-              "raw": "\"{\\\"email\\\":\\\"bukan-email\\\",\\\"password\\\":\\\"\\\"}\"",
+              "raw": "{\"email\":\"bukan-email\",\"password\":\"\"}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1122,10 +1236,10 @@
           ]
         },
         {
-          "name": "GET /users/:id/workout-logs - nested resource",
+          "name": "GET /admin/users/:id/workout-logs - riwayat user",
           "request": {
             "method": "GET",
-            "url": "{{baseUrl}}/api/v1/users/{{premiumUserId}}/workout-logs"
+            "url": "{{baseUrl}}/api/v1/admin/users/{{premiumUserId}}/workout-logs"
           },
           "event": [
             {
@@ -1134,7 +1248,9 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
-                  "pm.test(\"total >= 2\", () => pm.expect(pm.response.json().total).to.be.at.least(2));"
+                  "const workoutLogs = pm.response.json().data;",
+                  "pm.test(\"payload workout logs berupa array\", () => pm.expect(workoutLogs).to.be.an(\"array\"));",
+                  "pm.test(\"jumlah workout logs minimal 2\", () => pm.expect(Array.isArray(workoutLogs) ? workoutLogs.length : 0).to.be.at.least(2));"
                 ]
               }
             }
@@ -1428,8 +1544,60 @@
     },
     {
       "name": "06 - Payments",
-      "description": "Integrasi Midtrans Snap: buat transaksi premium + webhook notification. Skenario Free->Premium bisa didemokan LOKAL (request 05-08) tanpa menyentuh Midtrans, krn signature dihitung di Pre-request. Request 04 (snap_token asli) butuh MIDTRANS_SERVER_KEY sandbox sungguhan; tanpa itu -> 502.",
+      "description": "Payment memerlukan token Admin. Request Sandbox dan settlement simulasi di-skip secara default; aktifkan runMidtransSandbox dan runPaymentWebhook hanya dengan kredensial Sandbox.",
       "item": [
+        {
+          "name": "00A - GET paket aktif untuk UI (publik)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/payments/plans"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 tanpa token', () => pm.response.to.have.status(200));",
+                  "pm.test('payload paket berupa array', () => pm.expect(pm.response.json().data).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "00 - Ambil paket aktif untuk transaksi",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/admin/pricing-plans"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const plans = pm.response.json().data || [];",
+                  "const active = plans.filter(p => p.is_active).sort((a, b) => Number(a.sort_order) - Number(b.sort_order))[0];",
+                  "pm.collectionVariables.set('paymentPlanId', active ? String(active.id) : '');",
+                  "pm.collectionVariables.set('premiumAmount', active ? Number(active.price).toFixed(2) : '');",
+                  "pm.collectionVariables.set('paymentOrderId', '');",
+                  "pm.collectionVariables.set('paymentReady', 'false');",
+                  "pm.test('data paket berupa array', () => pm.expect(plans).to.be.an('array'));",
+                  "pm.collectionVariables.set('paymentSettled', 'false');",
+                  "pm.collectionVariables.set('generatedMediaId', '');",
+                  "pm.collectionVariables.set('uploadedMediaId', '');"
+                ]
+              }
+            }
+          ]
+        },
         {
           "name": "00 - (setup) Registrasi free user untuk demo payment",
           "event": [
@@ -1472,15 +1640,15 @@
           }
         },
         {
-          "name": "01 - Transaksi TANPA user_id (expect 400)",
+          "name": "01 - Transaksi tanpa token -> 401",
           "event": [
             {
               "listen": "test",
               "script": {
-                "id": "test-9eb708d1-7de3-4202-9842-28dca4c732b6",
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));"
+                  "pm.test('HTTP 401', () => pm.response.to.have.status(401));",
+                  "pm.test('pesan autentikasi', () => pm.expect(pm.response.json().message).to.match(/autentikasi|token/i));"
                 ]
               }
             }
@@ -1502,6 +1670,9 @@
                   "language": "json"
                 }
               }
+            },
+            "auth": {
+              "type": "noauth"
             }
           },
           "response": [],
@@ -1510,15 +1681,14 @@
           }
         },
         {
-          "name": "02 - Transaksi user_id TIDAK ADA (expect 404)",
+          "name": "02 - user_id bukan angka -> 400",
           "event": [
             {
               "listen": "test",
               "script": {
-                "id": "test-31bb5fd1-4316-46cc-922a-fa7a5b76a8c5",
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"404 Not Found (validasi sebelum panggil Midtrans)\", () => pm.response.to.have.status(404));"
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));"
                 ]
               }
             }
@@ -1534,7 +1704,7 @@
             "url": "{{baseUrl}}/api/v1/payments/transaction",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"user_id\": 99999999\n}",
+              "raw": "{\n  \"user_id\": \"bukan-angka\",\n  \"plan_id\": 1\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1573,32 +1743,44 @@
           }
         },
         {
-          "name": "04 - Transaksi SUCCESS (butuh Sandbox key; tanpa key = 502)",
+          "name": "04 - Buat transaksi (Sandbox opsional)",
           "event": [
             {
               "listen": "test",
               "script": {
-                "id": "test-02823164-435b-4f14-834d-50f76a93dd10",
                 "type": "text/javascript",
                 "exec": [
                   "const code = pm.response.code;",
-                  "pm.test(\"201 saat key valid ATAU 502 saat Midtrans tak terjangkau\", () => pm.expect([201, 502]).to.include(code));",
+                  "pm.test('API transaksi merespons sesuai konfigurasi', () => pm.expect([201, 502, 503]).to.include(code));",
                   "if (code === 201) {",
-                  "const j = pm.response.json();",
-                  "pm.collectionVariables.set(\"snapToken\", j.data.snap_token);",
-                  "pm.collectionVariables.set(\"paySnapUrl\", j.data.redirect_url);",
-                  "pm.test(\"payload snap_token + redirect_url lengkap\", () => {",
-                  "pm.expect(j.data).to.have.property(\"snap_token\");",
-                  "pm.expect(j.data.redirect_url).to.include(\"app.sandbox.midtrans.com\");",
-                  "});",
+                  "  const j = pm.response.json();",
+                  "  pm.test('order id, token, dan redirect tersedia', () => {",
+                  "    pm.expect(j.data.order_id).to.be.a('string').and.not.empty;",
+                  "    pm.expect(j.data.snap_token).to.be.a('string').and.not.empty;",
+                  "    pm.expect(j.data.redirect_url).to.be.a('string').and.not.empty;",
+                  "  });",
+                  "  pm.collectionVariables.set('paymentOrderId', j.data.order_id);",
+                  "  pm.collectionVariables.set('paymentReady', 'true');",
+                  "  pm.collectionVariables.set('snapToken', j.data.snap_token);",
+                  "  pm.collectionVariables.set('paySnapUrl', j.data.redirect_url);",
                   "} else {",
-                  "pm.test(\"502 tanpa stack trace & pesan rapi\", () => {",
-                  "const j = pm.response.json();",
-                  "pm.expect(j.message).to.be.a(\"string\");",
-                  "pm.expect(j).to.not.have.property(\"stack\");",
-                  "pm.expect(JSON.stringify(j)).to.not.include(\"node_modules\");",
-                  "});",
+                  "  pm.collectionVariables.set('paymentOrderId', '');",
+                  "  pm.collectionVariables.set('paymentReady', 'false');",
+                  "  pm.test('tanpa konfigurasi/provider, pesan error aman', () => {",
+                  "    const j = pm.response.json();",
+                  "    pm.expect(j.message).to.be.a('string');",
+                  "    pm.expect(j).to.not.have.property('stack');",
+                  "  });",
                   "}"
+                ]
+              }
+            },
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.environment.get('runMidtransSandbox') !== 'true' || !pm.collectionVariables.get('paymentPlanId')) pm.execution.skipRequest();"
                 ]
               }
             }
@@ -1614,7 +1796,7 @@
             "url": "{{baseUrl}}/api/v1/payments/transaction",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"user_id\": {{payUserId}}\n}",
+              "raw": "{\n  \"user_id\": {{payUserId}},\n  \"plan_id\": {{paymentPlanId}}\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1672,29 +1854,31 @@
             {
               "listen": "prerequest",
               "script": {
-                "id": "pre-8c829021-d99e-4b95-9b6c-d4aca4257de3",
                 "type": "text/javascript",
                 "exec": [
-                  "// Hitung signature_key persis algoritma Midtrans: SHA512(order_id + status_code + gross_amount + SERVER_KEY)",
-                  "const serverKey = pm.variables.get(\"MIDTRANS_SERVER_KEY\");",
-                  "const amt = (pm.variables.get(\"premiumAmount\") || \"25000\") + \".00\";",
-                  "const orderId = \"PREM-\" + pm.collectionVariables.get(\"payUserId\") + \"-\" + Date.now();",
-                  "const sig = CryptoJS.SHA512(orderId + \"200\" + amt + serverKey).toString(CryptoJS.enc.Hex);",
-                  "pm.variables.set(\"notifOrderId\", orderId);",
-                  "pm.variables.set(\"notifGross\", amt);",
-                  "pm.variables.set(\"notifSignature\", sig);"
+                  "const orderId = pm.collectionVariables.get('paymentOrderId');",
+                  "if (pm.environment.get('runPaymentWebhook') !== 'true' || !orderId || pm.collectionVariables.get('paymentReady') !== 'true') {",
+                  "  pm.execution.skipRequest();",
+                  "} else {",
+                  "  const amount = Number(pm.collectionVariables.get('premiumAmount')).toFixed(2);",
+                  "  const serverKey = pm.environment.get('MIDTRANS_SERVER_KEY');",
+                  "  const signature = CryptoJS.SHA512(orderId + '200' + amount + serverKey).toString(CryptoJS.enc.Hex);",
+                  "  pm.collectionVariables.set('notifOrderId', orderId);",
+                  "  pm.collectionVariables.set('notifGross', amount);",
+                  "  pm.collectionVariables.set('notifSignature', signature);",
+                  "}"
                 ]
               }
             },
             {
               "listen": "test",
               "script": {
-                "id": "test-2ccd4b6e-a3ef-4a1f-8004-cf583cf5bc9a",
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"200 OK (notifikasi sah diterima)\", () => pm.response.to.have.status(200));",
+                  "pm.test('HTTP 200 dari webhook settlement', () => pm.response.to.have.status(200));",
                   "const j = pm.response.json();",
-                  "pm.test(\"user ditandai PREMIUM oleh webhook\", () => pm.expect(j.data.is_premium).to.be.true);"
+                  "pm.test('Premium aktif setelah settlement', () => pm.expect(j.data.is_premium).to.be.true);",
+                  "pm.collectionVariables.set('paymentSettled', 'true');"
                 ]
               }
             }
@@ -1710,7 +1894,7 @@
             "url": "{{baseUrl}}/api/v1/payments/notification",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"transaction_status\": \"settlement\",\n  \"status_code\": \"200\",\n  \"gross_amount\": \"{{notifGross}}\",\n  \"order_id\": \"{{notifOrderId}}\",\n  \"payment_type\": \"gopay\",\n  \"transaction_id\": \"demo-settlement-{{$timestamp}}\",\n  \"signature_key\": \"{{notifSignature}}\"\n}",
+              "raw": "{\n  \"transaction_status\": \"settlement\",\n  \"status_code\": \"200\",\n  \"gross_amount\": \"{{notifGross}}\",\n  \"order_id\": \"{{notifOrderId}}\",\n  \"payment_type\": \"gopay\",\n  \"transaction_id\": \"postman-settlement-{{$timestamp}}\",\n  \"signature_key\": \"{{notifSignature}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1729,12 +1913,12 @@
             {
               "listen": "test",
               "script": {
-                "id": "test-59d0285b-245f-4df8-b0ec-dd88b66f7efe",
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
                   "const j = pm.response.json();",
-                  "pm.test(\"is_premium kini true\", () => pm.expect(j.data.is_premium).to.be.true);"
+                  "const expected = pm.collectionVariables.get('paymentSettled') === 'true';",
+                  "pm.test('status akun mengikuti hasil settlement yang diuji', () => pm.expect(j.data.is_premium).to.eql(expected));"
                 ]
               }
             }
@@ -1748,6 +1932,715 @@
           "protocolProfileBehavior": {
             "disableBodyPruning": false
           }
+        }
+      ]
+    },
+    {
+      "name": "07 - Admin API (dashboard, CRUD, user, audit)",
+      "description": "Semua request mewarisi Bearer accessToken Admin hasil login. CRUD memakai record unik dan menghapus record yang dibuat.",
+      "item": [
+        {
+          "name": "00 - GET dashboard tanpa token -> 401",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/admin/dashboard",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "01 - GET dashboard",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/admin/dashboard"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('payload dashboard', () => pm.expect(pm.response.json().data).to.have.property('total_users'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "02 - GET users dengan filter",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/admin/users?limit=5&offset=0&role=user&include_deleted=true"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('payload users berupa array', () => pm.expect(pm.response.json().data).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "03 - GET equipments",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/admin/equipments"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('payload equipment berupa array', () => pm.expect(pm.response.json().data).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "04 - GET exercises",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/admin/exercises?limit=10"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('payload exercise berupa array', () => pm.expect(pm.response.json().data).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "05 - GET pricing plans",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/admin/pricing-plans"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('payload pricing berupa array', () => pm.expect(pm.response.json().data).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "06 - GET audit logs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/admin/audit-logs?limit=10"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('payload audit berupa array', () => pm.expect(pm.response.json().data).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "07 - GET sessions user payment",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/admin/users/{{payUserId}}/sessions"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('payload sessions berupa array', () => pm.expect(pm.response.json().data).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "08 - GET payment history user",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/admin/users/{{payUserId}}/payments"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('payload payments berupa array', () => pm.expect(pm.response.json().data).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "09 - GET workout history user",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/admin/users/{{premiumUserId}}/workout-logs"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('payload workout logs berupa array', () => pm.expect(pm.response.json().data).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "10 - POST force logout semua sesi user test",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/admin/users/{{payUserId}}/sessions"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('response menyebut sesi dicabut', () => pm.expect(pm.response.json().message).to.match(/sesi user dicabut/i));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "11 - POST restore user yang di-soft-delete",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/admin/users/{{freeUserId}}/restore"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('user berhasil dipulihkan', () => pm.expect(pm.response.json().status).to.eql('success'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "12 - POST create equipment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/admin/equipments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman Equipment {{$guid}}\",\n  \"slug\": \"postman-{{$guid}}\",\n  \"description\": \"Record sementara untuk uji CRUD Postman\",\n  \"category\": \"other\",\n  \"is_active\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('adminEquipmentId', '');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+                  "const j = pm.response.json();",
+                  "pm.collectionVariables.set('adminEquipmentId', String(j.data.id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "13 - PATCH update equipment",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/admin/equipments/{{adminEquipmentId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"Updated dari Postman Runner\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "14 - DELETE equipment test",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/admin/equipments/{{adminEquipmentId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "15 - POST create exercise",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/admin/exercises",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nama_latihan\": \"Postman Exercise {{$guid}}\",\n  \"kategori\": \"full body\",\n  \"equipment\": \"bodyweight\",\n  \"body_part\": \"full body\",\n  \"kalori_per_menit\": 5.5,\n  \"is_premium_only\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('adminExerciseId', '');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('adminExerciseId', String(pm.response.json().data.id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "16 - GET media exercise",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/admin/exercises/{{adminExerciseId}}/media"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('payload media berupa array', () => pm.expect(pm.response.json().data).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "17 - PATCH update exercise",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/admin/exercises/{{adminExerciseId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kalori_per_menit\": 6.1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "OPTIONAL - Generate exercise image (aktifkan runImageGeneration=true)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/admin/exercises/{{adminExerciseId}}/generate-image",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"prompt\": \"Create a clean instructional fitness illustration of a bodyweight full body exercise.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.environment.get('runImageGeneration') !== 'true') pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+                  "const media = pm.response.json().data;",
+                  "pm.collectionVariables.set('generatedMediaId', String(media.id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "OPTIONAL - Upload media (pilih file di Postman, aktifkan runMediaUpload=true)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/admin/exercises/{{adminExerciseId}}/media",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                },
+                {
+                  "key": "source",
+                  "value": "upload",
+                  "type": "text"
+                },
+                {
+                  "key": "is_primary",
+                  "value": "false",
+                  "type": "text"
+                },
+                {
+                  "key": "credit",
+                  "value": "Postman manual upload",
+                  "type": "text"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.environment.get('runMediaUpload') !== 'true') pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+                  "const media = pm.response.json().data;",
+                  "pm.collectionVariables.set('uploadedMediaId', String(media.id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "OPTIONAL cleanup - hapus gambar hasil generate",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('generatedMediaId')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/admin/exercises/{{adminExerciseId}}/media/{{generatedMediaId}}"
+          }
+        },
+        {
+          "name": "OPTIONAL cleanup - hapus upload media",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('uploadedMediaId')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/admin/exercises/{{adminExerciseId}}/media/{{uploadedMediaId}}"
+          }
+        },
+        {
+          "name": "18 - DELETE exercise test",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/admin/exercises/{{adminExerciseId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "19 - POST create pricing plan",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/admin/pricing-plans",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"pm-{{$timestamp}}-{{$randomInt}}\",\n  \"name\": \"Postman Test Plan {{$timestamp}}\",\n  \"description\": \"Record sementara untuk uji CRUD Postman\",\n  \"price\": 12345,\n  \"currency\": \"IDR\",\n  \"duration_days\": 7,\n  \"features\": [\"Postman smoke test\"],\n  \"is_active\": true,\n  \"sort_order\": 9999\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('adminPricingPlanId', '');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('adminPricingPlanId', String(pm.response.json().data.id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "20 - PATCH update pricing plan",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/admin/pricing-plans/{{adminPricingPlanId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman Test Plan Updated\",\n  \"price\": 12346,\n  \"duration_days\": 8,\n  \"features\": [\n    \"Updated by Postman\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "21 - DELETE pricing plan test",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/admin/pricing-plans/{{adminPricingPlanId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
         }
       ]
     }

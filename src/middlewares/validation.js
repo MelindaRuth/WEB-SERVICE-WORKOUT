@@ -133,6 +133,10 @@ const userLoginSchema = Joi.object({
   }),
 });
 
+const authRefreshSchema = Joi.object({
+  refresh_token: Joi.string().trim().optional(),
+});
+
 // PUT /api/v1/users/:id — update profil. Email & password TIDAK diubah
 // lewat endpoint ini (jalur riêng / tidak di sini).
 const userUpdateSchema = Joi.object({
@@ -208,6 +212,9 @@ const userUpdateSchema = Joi.object({
   is_premium: Joi.boolean().optional().messages({
     "boolean.base": "Field is_premium harus berupa true/false",
   }),
+  role: Joi.string().valid("user", "admin").optional().messages({
+    "any.only": "Field role harus salah satu dari: user, admin",
+  }),
 });
 
 /* ================================================================== */
@@ -216,6 +223,7 @@ const userUpdateSchema = Joi.object({
 
 // Satu daftar kategori — sumber kebenaran tunggal, dipakai pesan error juga.
 const KATEGORI = ["upper body", "lower body", "core", "cardio", "full body"];
+const MODE_LATIHAN = ["repetition", "timed"];
 
 // Aturan per field ditulis SEKALI, dipakai ulang oleh schema create & update.
 // Joi schema itu immutable, jadi menambah .required()/.optional() di tiap
@@ -268,6 +276,7 @@ const exerciseCreateSchema = Joi.object({
     "string.base": "Field body_part harus berupa teks",
   }),
   kalori_per_menit: aturKalori.required(),
+  mode_latihan: Joi.string().valid(...MODE_LATIHAN).optional().default("repetition"),
   is_premium_only: aturPremiumOnly.optional().default(false),
 });
 
@@ -287,8 +296,9 @@ const exerciseUpdateSchema = Joi.object({
     "string.base": "Field body_part harus berupa teks",
   }),
   kalori_per_menit: aturKalori.optional(),
+  mode_latihan: Joi.string().valid(...MODE_LATIHAN).optional(),
   is_premium_only: aturPremiumOnly.optional(),
-});
+}).min(1);
 
 const exerciseQuerySchema = Joi.object({
   kategori: Joi.string().valid(...KATEGORI).optional().messages({
@@ -311,7 +321,7 @@ const exerciseQuerySchema = Joi.object({
 }).messages({ "object.unknown": "Parameter filter tidak dikenal" });
 
 const userWorkoutLogsQuerySchema = Joi.object({
-  sort: Joi.string().valid("id", "tanggal", "total_kalori", "createdAt").optional(),
+  sort: Joi.string().valid("id", "tanggal", "total_kalori", "durasi_menit", "createdAt").optional(),
   order: Joi.string().lowercase().valid("asc", "desc").optional(),
   limit: Joi.number().integer().min(1).max(100).optional(),
   offset: Joi.number().integer().min(0).optional(),
@@ -365,14 +375,22 @@ const workoutLogDetailSchema = Joi.object({
     "number.integer": "Field durasi_menit pada details harus bilangan bulat",
     "number.min": "Field durasi_menit pada details minimal 1",
   }),
+  durasi_detik: Joi.number().integer().min(1).max(86400).optional().allow(null).messages({
+    "number.base": "Field durasi_detik pada details harus berupa angka",
+    "number.integer": "Field durasi_detik pada details harus bilangan bulat",
+    "number.min": "Field durasi_detik pada details minimal 1",
+    "number.max": "Field durasi_detik pada details maksimal 86400",
+  }),
 })
   // Aturan bisnis ringan: tiap gerakan harus punya repetisi ATAU durasi,
   // tidak boleh keduanya sekaligus, tidak boleh keduanya kosong.
   .nand("repetition", "durasi_menit")
-  .or("repetition", "durasi_menit")
+  .nand("repetition", "durasi_detik")
+  .nand("durasi_menit", "durasi_detik")
+  .or("repetition", "durasi_menit", "durasi_detik")
   .messages({
     "object.nand":
-      "Field repetition dan durasi_menit pada details tidak boleh diisi bersamaan",
+      "Field repetition, durasi_menit, dan durasi_detik pada details hanya boleh diisi salah satu",
     "object.missing":
       "Field repetition atau durasi_menit pada details wajib diisi salah satu",
   });
@@ -441,6 +459,12 @@ const recommendationSchema = Joi.object({
     "number.max": "Field durasi_menit maksimal 120 menit",
   }),
 
+  jumlah_hari: Joi.number().integer().valid(4, 5).optional().messages({
+    "number.base": "Field jumlah_hari harus berupa angka",
+    "number.integer": "Field jumlah_hari harus bilangan bulat",
+    "any.only": "Field jumlah_hari hanya boleh 4 atau 5 hari",
+  }),
+
   peralatan: Joi.string().trim().max(120).optional().messages({
     "string.max": "Field peralatan maksimal 120 karakter",
     "string.base": "Field peralatan harus berupa teks",
@@ -455,13 +479,83 @@ const recommendationSchema = Joi.object({
 // order_id, nominal, dan item dibangun sendiri oleh controller (tidak
 // pernah diambil dari body) supaya tidak bisa dimanipulasi dari luar.
 const paymentCreateSchema = Joi.object({
-  user_id: Joi.number().integer().positive().required().messages({
-    "any.required": "Field user_id wajib diisi",
+  user_id: Joi.number().integer().positive().optional().messages({
     "number.base": "Field user_id harus berupa angka",
     "number.integer": "Field user_id harus bilangan bulat",
     "number.positive": "Field user_id harus lebih dari 0",
   }),
+  plan_id: Joi.number().integer().positive().optional(),
 });
+
+const equipmentCreateSchema = Joi.object({
+  name: Joi.string().trim().min(2).max(100).required(),
+  slug: Joi.string().trim().min(2).max(60).optional(),
+  description: Joi.string().trim().max(500).optional().allow(null, ""),
+  icon: Joi.string().trim().max(20).optional().default("🏋️"),
+  aliases: Joi.array().items(Joi.string().trim().min(1).max(60)).optional().default([]),
+  category: Joi.string().trim().min(2).max(40).optional().default("other"),
+  is_active: Joi.boolean().optional().default(true),
+  sort_order: Joi.number().integer().min(0).optional().default(0),
+});
+
+const equipmentUpdateSchema = Joi.object({
+  name: Joi.string().trim().min(2).max(100).optional(),
+  slug: Joi.string().trim().min(2).max(60).optional(),
+  description: Joi.string().trim().max(500).optional().allow(null, ""),
+  icon: Joi.string().trim().max(20).optional(),
+  aliases: Joi.array().items(Joi.string().trim().min(1).max(60)).optional(),
+  category: Joi.string().trim().min(2).max(40).optional(),
+  is_active: Joi.boolean().optional(),
+  sort_order: Joi.number().integer().min(0).optional(),
+});
+
+const pricingPlanCreateSchema = Joi.object({
+  code: Joi.string().trim().min(2).max(40).required(),
+  name: Joi.string().trim().min(2).max(100).required(),
+  description: Joi.string().trim().max(500).optional().allow(null, ""),
+  price: Joi.number().positive().max(100000000).required(),
+  currency: Joi.string().trim().length(3).uppercase().optional().default("IDR"),
+  duration_days: Joi.number().integer().min(1).max(3650).required(),
+  features: Joi.array().items(Joi.string().trim().min(1).max(200)).optional().default([]),
+  is_active: Joi.boolean().optional().default(true),
+  sort_order: Joi.number().integer().min(0).optional().default(0),
+});
+
+const pricingPlanUpdateSchema = pricingPlanCreateSchema.fork(
+  ["code", "name", "price", "duration_days"],
+  (schema) => schema.optional()
+);
+
+const adminUserUpdateSchema = Joi.object({
+  role: Joi.string().valid("user", "admin").optional(),
+  is_premium: Joi.boolean().optional(),
+  nama: Joi.string().trim().min(3).max(100).optional(),
+  username: Joi.string().trim().min(3).max(50).optional(),
+  umur: Joi.number().integer().min(10).max(120).optional().allow(null),
+  gender: Joi.string().valid("male", "female").optional().allow(null),
+  berat_badan: Joi.number().min(20).max(300).optional().allow(null),
+  tinggi_badan: Joi.number().min(50).max(250).optional().allow(null),
+}).min(1);
+
+const adminExerciseCreateSchema = Joi.object({
+  nama_latihan: Joi.string().trim().min(3).max(100).required(),
+  kategori: Joi.string().valid(...KATEGORI).required(),
+  equipment: Joi.string().valid(...EQUIPMENT).optional().default("bodyweight"),
+  body_part: Joi.string().valid(...BODY_PARTS).optional().default("full body"),
+  kalori_per_menit: Joi.number().positive().max(50).required(),
+  is_premium_only: Joi.boolean().optional().default(false),
+  mode_latihan: Joi.string().valid(...MODE_LATIHAN).optional().default("repetition"),
+});
+
+const adminExerciseUpdateSchema = Joi.object({
+  nama_latihan: Joi.string().trim().min(3).max(100).optional(),
+  kategori: Joi.string().valid(...KATEGORI).optional(),
+  equipment: Joi.string().valid(...EQUIPMENT).optional(),
+  body_part: Joi.string().valid(...BODY_PARTS).optional(),
+  kalori_per_menit: Joi.number().positive().max(50).optional(),
+  is_premium_only: Joi.boolean().optional(),
+  mode_latihan: Joi.string().valid(...MODE_LATIHAN).optional(),
+}).min(1);
 
 /* ================================================================== */
 /* FACTORY MIDDLEWARE                                                  */
@@ -498,12 +592,30 @@ const validate = (schema, source = "body") => (req, res, next) => {
   return next();
 };
 
+const exerciseImageGenerateSchema = Joi.object({
+  prompt: Joi.string().trim().min(10).max(1000).required().messages({
+    "any.required": "Field prompt wajib diisi",
+    "string.empty": "Field prompt tidak boleh kosong",
+    "string.min": "Field prompt minimal 10 karakter",
+    "string.max": "Field prompt maksimal 1000 karakter",
+  }),
+  is_primary: Joi.boolean().optional().default(true),
+});
+
+const exerciseMediaCreateSchema = Joi.object({
+  source: Joi.string().valid("upload", "text_to_image", "external").optional().default("upload"),
+  prompt: Joi.string().trim().max(1000).optional().allow(null, ""),
+  is_primary: Joi.boolean().optional().default(false),
+  credit: Joi.string().trim().max(255).optional().allow(null, ""),
+});
+
 module.exports = {
   validate,
   KATEGORI,
   schemas: {
     userRegisterSchema,
     userLoginSchema,
+    authRefreshSchema,
     userUpdateSchema,
     exerciseCreateSchema,
     exerciseUpdateSchema,
@@ -512,5 +624,14 @@ module.exports = {
     workoutLogCreateSchema,
     recommendationSchema,
     paymentCreateSchema,
+    equipmentCreateSchema,
+    equipmentUpdateSchema,
+    pricingPlanCreateSchema,
+    pricingPlanUpdateSchema,
+    adminUserUpdateSchema,
+    adminExerciseCreateSchema,
+    adminExerciseUpdateSchema,
+    exerciseMediaCreateSchema,
+    exerciseImageGenerateSchema,
   },
 };

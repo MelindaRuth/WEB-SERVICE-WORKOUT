@@ -8,8 +8,14 @@
     "dev": "nodemon index.js",
     "migrate": "node scripts/migrate.js",
     "migrate:filters": "node scripts/migrate.js filters",
+    "migrate:phase-a": "node scripts/migrate.js phase-a",
+    "migrate:exercise-media-owner": "node scripts/migrate.js exercise-media-owner",
+    "migrate:guided-workout": "node scripts/migrate.js guided-workout",
     "seed": "node scripts/migrate.js seed",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build": "node --check index.js && node --check public/js/app.js && node --check public/js/api.js",
+    "test": "node --test tests/*.test.js",
+    "test:unit": "node --test tests/*-validation.test.js",
+    "test:e2e": "playwright test"
   },
   "repository": {
     "type": "git",
@@ -23,15 +29,25 @@
   },
   "homepage": "https://github.com/MelindaRuth/WEB-SERVICE-WORKOUT#readme",
   "dependencies": {
+    "@google/genai": "^3.6.1",
     "axios": "^1.20.0",
     "bcryptjs": "^3.0.3",
     "bootstrap": "^5.3.3",
-    "dotenv": "^18.0.6",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^18.0.10",
     "express": "^5.2.1",
     "joi": "^18.2.9",
+    "jsonwebtoken": "^9.0.3",
     "midtrans-client": "^1.4.3",
+    "multer": "^2.5.0",
     "mysql2": "^3.24.5",
     "nodemon": "^3.1.14",
     "sequelize": "^6.37.8"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "playwright": "^1.65.1",
+    "sharp": "^0.35.5",
+    "supertest": "^7.3.2"
   }
 }

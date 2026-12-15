@@ -5,7 +5,7 @@
  * Peta tabel `workout_details` sesuai RANCANGAN.md §2 — TIDAK sekadar
  * tabel penghubung N:M. Ia punya kolom MILIK SENDIRI:
  *
- *     set, repetition, durasi_menit, kalori_terbakar
+ *     set, repetition, durasi_menit, durasi_detik, kalori_terbakar
  *
  * yang merekam rincian eksekusi tiap gerakan dalam satu sesi latihan.
  * Inilah alasan relasinya memakai `belongsToMany({ through })` dan pivot-
@@ -82,6 +82,17 @@ module.exports = (sequelize, DataTypes) => {
           min: {
             args: [1],
             msg: "Field durasi_menit harus minimal 1 kalau diisi",
+          },
+
+          durasi_detik: {
+            type: DataTypes.INTEGER.UNSIGNED,
+            allowNull: true, // target detik untuk setiap set latihan timed
+            validate: {
+              min: {
+                args: [1],
+                msg: "Field durasi_detik harus minimal 1 kalau diisi",
+              },
+            },
           },
         },
       },

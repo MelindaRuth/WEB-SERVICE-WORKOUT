@@ -14,7 +14,7 @@
  * - baca atribut pivot `set` dari instance memakai detail.get("set")
  *   (nama `set` bentrok dengan method bawaan Sequelize — lihat model).
  */
-const { Op } = require("sequelize");
+const { Op, literal } = require("sequelize");
 const { sequelize, User, Exercise, WorkoutLog, WorkoutDetail } = require("../models");
 
 // Asumsi durasi per repetisi untuk gerakan berbasis set (detik). Dipakai
@@ -27,6 +27,7 @@ const DETIK_PER_REP = Number(process.env.DETIK_PER_REP) || 3;
  * - Kalau tidak -> set x repetition x DETIK_PER_REP / 60.
  */
 const estimasiDurasiMenit = (d) => {
+  if (d.durasi_detik) return (Number(d.set || 1) * Number(d.durasi_detik)) / 60;
   if (d.durasi_menit) return Number(d.durasi_menit);
   const set = d.set || 1;
   const rep = d.repetition || 0;
@@ -34,6 +35,7 @@ const estimasiDurasiMenit = (d) => {
 };
 
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
+const DURASI_LOG_SQL = `(SELECT COALESCE(SUM(CASE WHEN wd.durasi_detik IS NOT NULL AND wd.durasi_detik > 0 THEN COALESCE(wd.\`set\`, 1) * wd.durasi_detik / 60 WHEN wd.durasi_menit IS NOT NULL AND wd.durasi_menit > 0 THEN wd.durasi_menit ELSE COALESCE(wd.\`set\`, 1) * COALESCE(wd.repetition, 0) * ${DETIK_PER_REP} / 60 END), 0) FROM workout_details AS wd WHERE wd.workout_log_id = WorkoutLog.id)`;
 
 /**
  * Ambil satu log LENGKAP (induk user + exercises + kolom pivotnya).
@@ -47,8 +49,8 @@ const getLogLengkap = async (id) =>
         model: Exercise,
         as: "exercises",
         // through.attributes = tampilkan KOLOM MILIK PIVOT (butir 3 UTS).
-        through: { attributes: ["id", "set", "repetition", "durasi_menit", "kalori_terbakar"] },
-        attributes: ["id", "nama_latihan", "kategori", "kalori_per_menit"],
+        through: { attributes: ["id", "set", "repetition", "durasi_menit", "durasi_detik", "kalori_terbakar"] },
+        attributes: ["id", "nama_latihan", "kategori", "mode_latihan", "kalori_per_menit"],
       },
     ],
   });
@@ -77,6 +79,21 @@ const createWorkoutLog = async (req, res) => {
     return res.status(404).json({
       status: "fail",
       message: `Exercise tidak ditemukan: ${tidakAda.join(", ")}`,
+    });
+  }
+
+  const modeMismatch = details.find((detail) => {
+    const exercise = petaExercise.get(detail.exercise_id);
+    if (exercise.mode_latihan === "timed") return !detail.durasi_detik && !detail.durasi_menit;
+    return !detail.repetition && !detail.durasi_menit;
+  });
+  if (modeMismatch) {
+    const exercise = petaExercise.get(modeMismatch.exercise_id);
+    return res.status(400).json({
+      status: "fail",
+      message: exercise.mode_latihan === "timed"
+        ? `Exercise "${exercise.nama_latihan}" memerlukan durasi`
+        : `Exercise "${exercise.nama_latihan}" memerlukan jumlah repetisi`,
     });
   }
 
@@ -117,6 +134,7 @@ const createWorkoutLog = async (req, res) => {
         set: r.set || 1,
         repetition: r.repetition ?? null,
         durasi_menit: r.durasi_menit ?? null,
+        durasi_detik: r.durasi_detik ?? null,
         kalori_terbakar: r.kalori_terbakar,
       })),
       { transaction: t }
@@ -153,6 +171,9 @@ const getWorkoutLogById = async (req, res) => {
 /* ================================================================== */
 const listUserWorkoutLogs = async (req, res) => {
   const { id } = req.params;
+  if (req.auth.role !== "admin" && Number(req.auth.user_id) !== Number(id)) {
+    return res.status(403).json({ status: "fail", message: "Tidak dapat melihat workout log user lain" });
+  }
   const { sort, order, limit, offset, mulai, sampai, keyword, equipment, body_part } = req.validated;
 
   const user = await User.findByPk(id, { attributes: ["id", "username", "nama"] });
@@ -186,14 +207,18 @@ const listUserWorkoutLogs = async (req, res) => {
         required: true,
       }]
     : [];
+  const sortByDuration = sort === "durasi_menit";
+  const logSort = sortByDuration
+    ? [literal(DURASI_LOG_SQL), order === "asc" ? "ASC" : "DESC"]
+    : [KOLOM_SORT.includes(sort) ? sort : "tanggal", order === "asc" ? "ASC" : "DESC"];
 
   const { count: total, rows } = await WorkoutLog.findAndCountAll({
     where: kondisiLog,
-    attributes: ["id", "tanggal", "total_kalori", "catatan", "createdAt"],
+    attributes: ["id", "tanggal", "total_kalori", "catatan", "createdAt", [literal(DURASI_LOG_SQL), "durasi_menit"]],
     include: filterLatihan,
     distinct: true,
     col: "id",
-    order: [[KOLOM_SORT.includes(sort) ? sort : "tanggal", order === "asc" ? "ASC" : "DESC"]],
+    order: [logSort],
     limit: Math.min(Number(limit) || 20, 100),
     offset: Number(offset) || 0,
   });

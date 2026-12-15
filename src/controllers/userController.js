@@ -14,7 +14,8 @@
  */
 const { fn, col, where: rawWhere } = require("sequelize");
 const bcrypt = require("bcryptjs");
-const { User, WorkoutLog } = require("../models");
+const { User, WorkoutLog, RefreshSession } = require("../models");
+const { signAccessToken, signRefreshToken, verifyRefreshToken, hashRefreshToken } = require("../utils/authTokens");
 
 // Biaya hashing bcrypt. 10 adalah keseimbangan wajar aman-cepat untuk API.
 const BCRYPT_ROUNDS = 10;
@@ -85,6 +86,7 @@ const registerUser = async (req, res) => {
     berat_badan,
     tinggi_badan,
     is_premium: false,
+    role: "user",
   });
 
   // defaultScope menyembunyikan password HANYA pada hasil finder (findByPk/
@@ -120,11 +122,31 @@ const loginUser = async (req, res) => {
   }
 
   const { password: _buang, ...tanpaPassword } = user.get({ plain: true });
+  const refreshToken = signRefreshToken(user);
+  const refreshPayload = verifyRefreshToken(refreshToken);
+  await RefreshSession.create({
+    user_id: user.id,
+    token_hash: hashRefreshToken(refreshToken),
+    family_id: refreshPayload.family_id,
+    expires_at: new Date(refreshPayload.exp * 1000),
+    ip_address: req.ip,
+    user_agent: String(req.get("user-agent") || "").slice(0, 500),
+  });
+  res.cookie("fitai_refresh_token", refreshToken, {
+    httpOnly: true,
+    secure: String(process.env.NODE_ENV).toLowerCase() === "production",
+    sameSite: "lax",
+    path: "/api/v1/users",
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+  });
 
   return res.status(200).json({
     status: "success",
     message: `Login berhasil, selamat datang ${user.username || user.nama}`,
-    data: tanpaPassword,
+    data: {
+      ...tanpaPassword,
+      access_token: signAccessToken(user),
+    },
   });
 };
 
@@ -204,6 +226,19 @@ const updateUser = async (req, res) => {
     return res
       .status(404)
       .json({ status: "fail", message: `User dengan id ${req.params.id} tidak ditemukan` });
+  }
+
+  const isOwner = req.auth && Number(req.auth.user_id) === Number(req.params.id);
+  if (!isOwner && (!req.auth || req.auth.role !== "admin")) {
+    return res.status(403).json({ status: "fail", message: "Anda tidak dapat mengubah profil user lain" });
+  }
+
+  if ((req.validated.role !== undefined || req.validated.is_premium !== undefined) &&
+      (!req.auth || req.auth.role !== "admin")) {
+    return res.status(403).json({
+      status: "fail",
+      message: "Hanya administrator yang dapat mengubah role atau status Premium",
+    });
   }
 
   // user.update() mengubah HANYA field di req.validated, menjalankan

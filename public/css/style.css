@@ -82,67 +82,14 @@ body {
 }
 
 .fit-menu-btn {
-  width: 36px;
-  height: 36px;
-  display: grid;
-  align-content: center;
-  justify-items: center;
-  gap: 4px;
-  padding: 0;
-  border: 1px solid var(--fit-border);
-  border-radius: 10px;
-  background: var(--fit-card);
-  cursor: pointer;
-}
-
-.fit-menu-btn[hidden],
-.fit-menu-panel[hidden],
-.fit-bottomnav[hidden] {
   display: none;
-}
-
-.fit-menu-btn span {
-  width: 16px;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--fit-text);
-}
-
-.fit-menu-btn:hover,
-.fit-menu-btn[aria-expanded="true"] {
-  border-color: var(--fit-lime);
-}
-
-.fit-menu-panel {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 12px;
-  z-index: 1040;
-  min-width: 190px;
-  padding: 6px;
   border: 1px solid var(--fit-border);
-  border-radius: 12px;
-  background: var(--fit-bg-elev);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
-}
-
-.fit-menu-panel .nav-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  color: var(--fit-text-dim);
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 0.72rem;
-  letter-spacing: 0.08em;
-  text-decoration: none;
-}
-
-.fit-menu-panel .nav-item:hover,
-.fit-menu-panel .nav-item.active {
-  background: var(--fit-lime-soft);
-  color: var(--fit-lime);
+  background: var(--fit-card);
+  color: var(--fit-text);
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  font-size: 1rem;
 }
 
 .fit-brand-text {
@@ -155,6 +102,10 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.fit-topbar-right[hidden] {
+  display: none;
 }
 
 .fit-streak-pill {
@@ -236,6 +187,17 @@ body {
 
 .fit-card-accent {
   border-color: var(--fit-lime);
+}
+
+.fit-session-timer {
+  border-color: var(--fit-lime);
+}
+
+.fit-timer-display {
+  color: var(--fit-lime);
+  font-size: clamp(2rem, 12vw, 3rem);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Streak card (lime penuh seperti mockup) */
@@ -415,6 +377,12 @@ body {
   background: var(--fit-lime);
 }
 
+/* ---------------------------- DESKTOP SIDEBAR ----------------------- */
+.fit-sidebar,
+.fit-sidebar-overlay {
+  display: none;
+}
+
 /* -------------------------------- FORM ------------------------------- */
 .fit-input {
   background: var(--fit-card-2);
@@ -430,6 +398,124 @@ body {
   color: var(--fit-text);
   border-color: var(--fit-lime);
   box-shadow: 0 0 0 0.18rem var(--fit-lime-soft);
+}
+
+@media (min-width: 900px) {
+  :root {
+    --fit-sidebar-w: 264px;
+  }
+
+  .fit-menu-btn {
+    display: grid;
+    place-items: center;
+  }
+
+  .fit-topbar {
+    padding-left: 24px;
+    padding-right: 28px;
+  }
+
+  .fit-main {
+    max-width: 1040px;
+    padding: 32px 40px 48px;
+  }
+
+  .fit-bottomnav {
+    display: none;
+  }
+
+  .fit-sidebar {
+    display: block;
+    position: fixed;
+    z-index: 1060;
+    inset: 0 auto 0 0;
+    width: var(--fit-sidebar-w);
+    padding: 88px 18px 24px;
+    background: var(--fit-bg-elev);
+    border-right: 1px solid var(--fit-border);
+    box-shadow: 14px 0 40px rgba(0, 0, 0, 0.22);
+    transform: translateX(-105%);
+    transition: transform 0.25s ease;
+  }
+
+  .fit-sidebar.is-open {
+    transform: translateX(0);
+  }
+
+  .fit-sidebar-overlay {
+    position: fixed;
+    z-index: 1050;
+    inset: 0;
+    display: block;
+    background: rgba(0, 0, 0, 0.52);
+    backdrop-filter: blur(2px);
+  }
+
+  .fit-sidebar-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 8px 18px;
+    border-bottom: 1px solid var(--fit-border);
+  }
+
+  .fit-sidebar-close {
+    border: 0;
+    background: transparent;
+    color: var(--fit-text-dim);
+    font-size: 1.7rem;
+    line-height: 1;
+  }
+
+  .fit-sidebar-close:hover {
+    color: var(--fit-lime);
+  }
+
+  .fit-sidebar-nav {
+    display: grid;
+    gap: 8px;
+    padding-top: 18px;
+  }
+
+  .fit-sidebar-nav .nav-item {
+    display: grid;
+    grid-template-columns: 30px 1fr;
+    column-gap: 10px;
+    align-items: center;
+    padding: 13px 12px;
+    border: 1px solid transparent;
+    border-radius: 12px;
+    color: var(--fit-text-dim);
+    text-decoration: none;
+  }
+
+  .fit-sidebar-nav .nav-item > span {
+    grid-row: span 2;
+    font-size: 1.15rem;
+    text-align: center;
+  }
+
+  .fit-sidebar-nav .nav-item strong {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 0.72rem;
+    letter-spacing: 0.12em;
+  }
+
+  .fit-sidebar-nav .nav-item small {
+    margin-top: 3px;
+    font-size: 0.75rem;
+  }
+
+  .fit-sidebar-nav .nav-item:hover,
+  .fit-sidebar-nav .nav-item.active {
+    color: var(--fit-lime);
+    background: var(--fit-lime-soft);
+    border-color: var(--fit-lime);
+  }
+
+  body.sidebar-open {
+    overflow: hidden;
+  }
 }
 
 .fit-input::placeholder {
@@ -455,6 +541,270 @@ textarea.fit-input {
 
 .fit-btn-primary:disabled {
   opacity: 0.55;
+}
+
+.fit-admin-tabs {
+  scrollbar-width: thin;
+}
+
+.fit-admin-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.fit-admin-list-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.fit-admin-list-header > .fit-btn-primary {
+  width: auto;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.fit-admin-table-wrap {
+  padding: 0;
+  overflow: hidden;
+}
+
+.fit-report-table-wrap {
+  overflow-x: auto;
+}
+
+.fit-report-table {
+  min-width: 860px;
+  color: var(--fit-text);
+  font-size: 0.8rem;
+}
+
+.fit-report-table th {
+  color: var(--fit-text-dim);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.68rem;
+  white-space: nowrap;
+}
+
+.fit-report-table td {
+  border-color: var(--fit-border);
+  white-space: nowrap;
+}
+
+.fit-report-table-wrap + .fit-mono {
+  font-size: 0.7rem;
+}
+
+.fit-report-chart-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.fit-report-chart-card {
+  min-width: 0;
+  padding: 16px;
+}
+
+.fit-report-chart-title {
+  margin: 0 0 10px;
+  color: var(--fit-text);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.fit-report-chart-note {
+  margin: -4px 0 10px;
+  font-size: 0.68rem;
+}
+
+.fit-report-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.fit-report-gridline {
+  stroke: var(--fit-border);
+  stroke-width: 1;
+  stroke-dasharray: 4 5;
+}
+
+.fit-report-axis-label {
+  fill: var(--fit-text-dim);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 13px;
+}
+
+.fit-report-line {
+  fill: none;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.fit-report-point {
+  stroke: var(--fit-card);
+  stroke-width: 1.5;
+}
+
+.fit-report-bar {
+  fill: var(--fit-lime);
+}
+
+.fit-report-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 4px;
+  color: var(--fit-text-dim);
+  font-size: 0.72rem;
+}
+
+.fit-report-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fit-report-legend i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.fit-report-legend-new {
+  background: var(--fit-lime);
+}
+
+.fit-report-legend-active {
+  background: #54d8d0;
+}
+
+.fit-report-currency {
+  margin: 14px 0 0;
+  color: var(--fit-text-dim);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.7rem;
+}
+
+.fit-report-empty {
+  display: grid;
+  min-height: 120px;
+  margin: 0;
+  place-items: center;
+  color: var(--fit-text-dim);
+  font-size: 0.75rem;
+  text-align: center;
+}
+
+.fit-report-exercise-chart {
+  display: grid;
+  gap: 16px;
+  padding: 8px 0;
+}
+
+.fit-report-exercise-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+  color: var(--fit-text);
+  font-size: 0.75rem;
+}
+
+.fit-report-exercise-label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fit-report-exercise-label b {
+  flex: 0 0 auto;
+  color: var(--fit-text-dim);
+  font-family: "IBM Plex Mono", monospace;
+}
+
+.fit-report-exercise-track {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--fit-card-2);
+}
+
+.fit-report-exercise-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--fit-lime);
+}
+
+.fit-report-actions {
+  flex-wrap: wrap;
+}
+
+.fit-report-actions > .fit-btn-primary {
+  width: auto;
+  flex: 1 1 100%;
+  white-space: nowrap;
+}
+
+.fit-report-actions > .fit-chip {
+  flex: 1 1 auto;
+  white-space: nowrap;
+}
+
+@media (min-width: 768px) {
+  .fit-report-actions > .fit-btn-primary {
+    flex: 0 0 auto;
+  }
+
+  .fit-report-chart-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .fit-report-chart-card:first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+.fit-admin-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--fit-border);
+}
+
+.fit-admin-row:last-child {
+  border-bottom: 0;
+}
+
+@media (min-width: 900px) {
+  .fit-admin-stat-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 599px) {
+  .fit-admin-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .fit-admin-row > .d-flex {
+    width: 100%;
+  }
+  .fit-admin-row > .d-flex .btn {
+    flex: 1;
+  }
 }
 
 .fit-btn-primary:hover:not(:disabled) {
@@ -502,10 +852,95 @@ textarea.fit-input {
   font-weight: 600;
 }
 
+.fit-workout-plan {
+  padding: 12px;
+  background: var(--fit-card-2);
+  border: 1px solid var(--fit-border);
+  border-radius: 12px;
+}
+
+.fit-plan-item {
+  display: grid;
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--fit-border);
+  font-size: 0.8rem;
+}
+
+.fit-plan-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fit-plan-title small {
+  opacity: .65;
+}
+
+.fit-plan-controls {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fit-plan-config {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  flex: 1;
+}
+
+.fit-plan-config label {
+  display: grid;
+  gap: 4px;
+  color: var(--fit-text-dim);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: .58rem;
+  letter-spacing: .04em;
+}
+
+.fit-plan-config input {
+  min-width: 0;
+  padding: 7px;
+}
+
+.fit-guided-demo {
+  overflow: hidden;
+  border: 1px solid var(--fit-border);
+  border-radius: 12px;
+  background: var(--fit-card-2);
+}
+
+.fit-guided-demo .fit-demo-media-wrap {
+  min-height: 220px;
+}
+
+.fit-guided-demo .fit-demo-media {
+  width: 100%;
+  max-height: 50vh;
+  object-fit: contain;
+}
+
+@media (max-width: 480px) {
+  .fit-plan-controls {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
+
 .fit-ex-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px;
+}
+
+#exercisePicker {
+  max-height: 410px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--fit-text-dim) transparent;
 }
 
 .fit-ex-btn {
@@ -543,14 +978,36 @@ textarea.fit-input {
   color: var(--fit-lime);
 }
 
-/* Gerakan khusus premium untuk user free: tidak bisa dipilih */
+/* Gerakan terkunci membuka penjelasan Premium, bukan masuk ke rencana latihan. */
 .fit-ex-btn.is-locked {
-  opacity: 0.42;
-  cursor: not-allowed;
+  opacity: 0.62;
+  cursor: pointer;
 }
 
-.fit-ex-btn.is-locked:hover {
-  border-color: var(--fit-border);
+.fit-ex-btn.is-locked:hover,
+.fit-ex-btn.is-locked:focus-visible {
+  border-color: var(--fit-lime);
+}
+
+.fit-ex-ai {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  max-width: 104px;
+  border: 1px solid var(--fit-border);
+  border-radius: 7px;
+  padding: 3px 5px;
+  color: var(--fit-lime);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.48rem;
+  line-height: 1.3;
+  white-space: normal;
+}
+
+.fit-ex-ai:hover:not(:disabled) {
+  border-color: var(--fit-lime);
+  background: var(--fit-lime);
+  color: #0b0b0b;
 }
 
 @media (max-width: 359px) {
@@ -664,6 +1121,17 @@ textarea.fit-input {
   letter-spacing: 0.08em;
 }
 
+.fit-badge-button {
+  border: 0;
+  cursor: pointer;
+}
+
+.fit-badge-button:hover,
+.fit-badge-button:focus-visible {
+  background: var(--fit-lime);
+  color: #0b0b0b;
+}
+
 .fit-progress-row {
   display: flex;
   align-items: center;
@@ -708,6 +1176,25 @@ textarea.fit-input {
   font-size: 0.8rem;
   padding: 7px 0;
   border-top: 1px solid var(--fit-border);
+}
+
+.fit-history-exercises {
+  max-height: 200px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--fit-text-dim) transparent;
+}
+
+.fit-history-exercises .fit-detail-line {
+  box-sizing: border-box;
+  min-height: 40px;
+}
+
+.fit-history-scroll-hint {
+  padding: 8px 0;
+  text-align: center;
+  font-size: 0.62rem;
+  opacity: 0.7;
 }
 
 .fit-toast-wrap {

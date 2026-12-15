@@ -21,11 +21,13 @@ const {
   deleteUser,
 } = require("../controllers/userController");
 const { listUserWorkoutLogs } = require("../controllers/workoutLogController");
+const { refreshAccessToken } = require("../middlewares/auth");
+const { requireAuth, requireAdmin, logoutCurrentSession } = require("../middlewares/auth");
 
 // "/"  -> GET daftar | POST registrasi (divalidasi lebih dulu)
 router
   .route("/")
-  .get(getAllUsers)
+  .get(requireAuth, requireAdmin, getAllUsers)
   .post(validate(schemas.userRegisterSchema), registerUser)
   .all(methodNotAllowed("GET", "POST"));
 
@@ -37,19 +39,29 @@ router
   .post(validate(schemas.userLoginSchema), loginUser)
   .all(methodNotAllowed("POST"));
 
+router
+  .route("/refresh")
+  .post(validate(schemas.authRefreshSchema), refreshAccessToken)
+  .all(methodNotAllowed("POST"));
+
 // NESTED RESOURCE: log latihan milik satu user.
 //   GET /api/v1/users/:id/workout-logs
 router
   .route("/:id/workout-logs")
-  .get(validate(schemas.userWorkoutLogsQuerySchema, "query"), listUserWorkoutLogs)
+  .get(requireAuth, validate(schemas.userWorkoutLogsQuerySchema, "query"), listUserWorkoutLogs)
   .all(methodNotAllowed("GET"));
 
 // "/:id" -> GET detail | PUT update | DELETE (soft)
 router
   .route("/:id")
   .get(getUserById)
-  .put(validate(schemas.userUpdateSchema), updateUser)
-  .delete(deleteUser)
+  .put(requireAuth, validate(schemas.userUpdateSchema), updateUser)
+  .delete(requireAuth, requireAdmin, deleteUser)
   .all(methodNotAllowed("GET", "PUT", "DELETE"));
+
+router
+  .route("/logout")
+  .post(requireAuth, logoutCurrentSession)
+  .all(methodNotAllowed("POST"));
 
 module.exports = router;
