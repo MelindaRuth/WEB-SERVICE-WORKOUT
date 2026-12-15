@@ -2,7 +2,6 @@
  * ROUTES PAYMENT — /api/v1/payments (integrasi Midtrans)
  * ======================================================
  * Hanya "URL mana memanggil fungsi mana" (CONTEXT.md §1). Tidak ada if/logika.
- * Kedua jalur khusus POST; method lain ditangkap methodNotAllowed -> 405.
  */
 const express = require("express");
 const router = express.Router();
@@ -14,6 +13,7 @@ const { requireAuth } = require("../middlewares/auth");
 const {
   listActivePricingPlans,
   createTransaction,
+  syncPayment,
   midtransNotification,
 } = require("../controllers/paymentController");
 
@@ -26,6 +26,11 @@ router
 router
   .route("/transaction")
   .post(requireAuth, validate(schemas.paymentCreateSchema), createTransaction)
+  .all(methodNotAllowed("POST"));
+
+router
+  .route("/sync")
+  .post(requireAuth, syncPayment)
   .all(methodNotAllowed("POST"));
 
 // "/notification" -> webhook server-to-server dari Midtrans (TANPA validasi Joi;

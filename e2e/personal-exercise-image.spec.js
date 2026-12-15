@@ -1,6 +1,8 @@
 const { test, expect } = require("@playwright/test");
 
 async function signInAs(page, isPremium) {
+  await page.route("**/api/v1/payments/sync", (route) =>
+    route.fulfill({ json: { status: "success", data: { user_id: 21, is_premium: isPremium } } }));
   await page.route("**/api/v1/users/login", async (route) => {
     await route.fulfill({
       contentType: "application/json",

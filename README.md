@@ -244,10 +244,15 @@ npm run migrate:exercise-media-owner
 | Method | Path                            | Deskripsi                                                                 | Sukses | Error                                        |
 |--------|---------------------------------|---------------------------------------------------------------------------|--------|----------------------------------------------|
 | `GET`  | `/api/v1/payments/plans`        | Daftar paket aktif untuk ditampilkan pada halaman Upgrade Premium         | 200    | 500 |
-| `POST` | `/api/v1/payments/transaction`  | Buat transaksi/renewal Premium untuk user dari JWT → `snap_token` + `redirect_url` | 201 | 400 (validasi), 404 (user/paket), **502** (Midtrans), 503 (key kosong) |
+| `POST` | `/api/v1/payments/transaction`  | Buat transaksi Premium untuk user dari JWT → `snap_token` + `redirect_url` | 201 | 400 (validasi), 404 (user/paket), 409 (Premium aktif), **502** (Midtrans), 503 (key kosong) |
+| `POST` | `/api/v1/payments/sync` | Cek maksimal lima transaksi yang menunggu konfirmasi milik pengguna yang login melalui Get Status Midtrans | 200 | 401 (login), 502 (Midtrans), 503 (key kosong) |
 | `POST` | `/api/v1/payments/notification` | **Webhook** Midtrans; verifikasi `signature_key` (SHA-512) → `settlement`/`capture` menaikkan `is_premium` (idempoten) | 200    | 400 (nominal/order_id), **403** (signature salah) |
 
 `GET /payments/plans` bersifat publik karena hanya mengembalikan paket aktif.
+
+Untuk Sandbox lokal, buka `/app` dari localhost atau 127.0.0.1. Setelah pembayaran di Snap, kembali ke Home. Akun Free otomatis mengecek transaksi ke server. Jika konfirmasi belum masuk, klik **Cek Status Pembayaran** tanpa membuat transaksi baru. Server mengabaikan status di URL redirect dan mencocokkan order, pemilik serta nominal dengan data transaksi.
+
+Atur `APP_URL` ke origin aplikasi bila memakai domain lain agar Snap kembali ke `/app`. Untuk memproses pembayaran saat pengguna menutup browser, arahkan *Payment Notification URL* di Midtrans ke `https://<domain-publik>/api/v1/payments/notification`. Lihat [panduan webhook Midtrans](https://docs.midtrans.com/docs/https-notification-webhooks).
 Endpoint transaksi membutuhkan JWT dan selalu menggunakan user dari token; bila
 Premium masih aktif, masa paket baru ditambahkan setelah expiry yang sedang berjalan.
 

@@ -1,5 +1,10 @@
 const { test, expect } = require("@playwright/test");
 
+test.beforeEach(async ({ page }) => {
+  await page.route("**/api/v1/payments/sync", (route) =>
+    route.fulfill({ json: { status: "success", data: { user_id: 21, is_premium: false } } }));
+});
+
 test("user sees weekly activity estimate and can sort history by duration", async ({ page }) => {
   let historyRequest;
   await page.route("**/api/v1/users/login", async (route) => {

@@ -2,25 +2,12 @@
  * CONTROLLER PAYMENT — Integrasi Midtrans (Snap API) — UTS SOA
  * ============================================================
  *
- * Dua tugas, memisahkan "ajak bayar" (klien) dari "nyatakan sudah bayar"
- * (server). Prinsip keamanan yang DIPEGANG kuat di sini:
- *
- *   1. createTransaction  : melayani SPA/Mobile. Membangun order_id unik +
- *      memanggil Midtrans lewat SERVER KEY untuk mendapat `snap_token` +
- *      `redirect_url`. Nominal/item TIDAK dibaca dari body (anti rekayasa harga).
- *
- *   2. midtransNotification: WEBHOOK server-to-server. Status premium user
- *      HANYA boleh berubah kalau notifikasi ini lolos verifikasi `signature_key`
- *      (SHA512(order_id + status_code + gross_amount + SERVER_KEY)). Redirect
- *     /snapshot di sisi klien TIDAK PERNAH dipercaya untuk menyetel premium.
- *
- * Aturan response sama seperti controller lain: format { status, message, data },
- * tidak ada stack trace/rahasia yang keluar, async/atan tanpa pembungkus (Express 5
- * meneruskan error async ke errorHandler secara otomatis).
+ * Harga berasal dari paket di database. Aktivasi hanya melalui webhook
+ * bertanda tangan atau Get Status dari server, tanpa membaca status redirect.
  */
 const crypto = require("crypto");
 const midtransClient = require("midtrans-client");
-const { User, PricingPlan, PaymentTransaction } = require("../models");
+const { User, PricingPlan, PaymentTransaction, sequelize } = require("../models");
 
 /* ------------------------------------------------------------------ */
 /* Konfigurasi — SEMUA dari .env, tidak ada rahasia di kode.           */
@@ -28,7 +15,6 @@ const { User, PricingPlan, PaymentTransaction } = require("../models");
 const MIDTRANS_SERVER_KEY = process.env.MIDTRANS_SERVER_KEY;
 const IS_PRODUCTION =
   String(process.env.MIDTRANS_IS_PRODUCTION).toLowerCase() === "true";
-// Nominal (Rupiah) untuk upgrade premium. Sama dipakai saat create & verifikasi.
 
 // Satu instance Snap dibuat sekali, dipakai ulang (stateless & aman).
 let _snap = null;
@@ -38,6 +24,7 @@ const getSnap = () => {
       isProduction: IS_PRODUCTION,
       serverKey: MIDTRANS_SERVER_KEY,
     });
+    _snap.httpClient.http_client.defaults.timeout = 10000;
   }
   return _snap;
 };
@@ -47,6 +34,19 @@ const ORDER_ID_RE = /^PREM-(\d+)-\d+$/;
 
 // Status yang berarti "uang masuk" dan boleh menaikkan premium.
 const STATUS_LUNAS = ["settlement", "capture"];
+const STATUS_MENUNGGU = ["pending", "capture_pending", "settlement_pending"];
+
+const premiumActive = (user) => Boolean(user.is_premium) &&
+  (!user.premium_expires_at || new Date(user.premium_expires_at) > new Date());
+
+// Pertahankan origin lokal agar sesi browser tetap sama setelah keluar dari Snap.
+const finishUrl = (req) => {
+  if (process.env.APP_URL) return new URL("/app", process.env.APP_URL).href;
+  if (!IS_PRODUCTION && /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.get("host"))) {
+    return `${req.protocol}://${req.get("host")}/app`;
+  }
+  return null; // Gunakan pengaturan Snap Dashboard.
+};
 
 const listActivePricingPlans = async (req, res) => {
   const plans = await PricingPlan.findAll({
@@ -62,14 +62,14 @@ const listActivePricingPlans = async (req, res) => {
  * memakai perbandingan waktu-konstan (anti timing attack).
  */
 const signatureValid = ({ order_id, status_code, gross_amount, signature_key }) => {
-  if (!order_id || !status_code || !gross_amount || !signature_key) return false;
+  if (!MIDTRANS_SERVER_KEY || !order_id || !status_code || !gross_amount || !signature_key) return false;
   const expected = crypto
     .createHash("sha512")
     .update(`${order_id}${status_code}${gross_amount}${MIDTRANS_SERVER_KEY}`)
     .digest("hex");
   if (
     typeof signature_key !== "string" ||
-    signature_key.length !== expected.length
+    !/^[0-9a-f]{128}$/i.test(signature_key)
   ) {
     return false;
   }
@@ -112,7 +112,7 @@ const createTransaction = async (req, res) => {
   }
 
   // 2) aturan bisnis: user yang sudah premium tidak perlu bayar lagi.
-  if (user.is_premium) {
+  if (premiumActive(user)) {
     return res
       .status(409)
       .json({ status: "fail", message: "User ini sudah berstatus Premium" });
@@ -134,7 +134,9 @@ const createTransaction = async (req, res) => {
 
   // 4) panggil Midtrans (SERVER KEY) untuk membuat transaksi Snap.
   try {
+    const finish = finishUrl(req);
     const tx = await getSnap().createTransaction({
+      ...(finish && { callbacks: { finish } }),
       transaction_details: {
         order_id,
         gross_amount: PREMIUM_AMOUNT,
@@ -189,119 +191,129 @@ const createTransaction = async (req, res) => {
   }
 };
 
-/* ================================================================== */
-/* POST /api/v1/payments/notification   (WEBHOOK Midtrans)             */
-/* ================================================================== */
-const midtransNotification = async (req, res) => {
-  const body = req.body || {};
-  const {
-    order_id,
-    transaction_status,
-    gross_amount,
-    status_code,
-    signature_key,
-    fraud_status,
-  } = body;
+const paymentError = (statusCode, message) =>
+  Object.assign(new Error(message), { statusCode, expose: true });
 
-  // 1) verifikasi keaslian: hanya Midtrans yang tahu SERVER_KEY.
-  if (!signatureValid(body)) {
-    console.warn("[MIDTRANS] notifikasi ditolak: signature tidak valid", {
-      order_id,
-    });
-    return res
-      .status(403)
-      .json({ status: "fail", message: "Verifikasi signature notifikasi gagal" });
-  }
+// Kedua jalur mengunci baris yang sama. Panggilan jaringan dilakukan sebelum
+// transaksi DB agar webhook dan cek manual tidak saling menunggu saat ke Midtrans.
+const applyPaymentStatus = async (body, fromWebhook) => {
+  const { order_id, gross_amount, transaction_status, fraud_status, status_code, currency } = body;
+  const match = ORDER_ID_RE.exec(order_id);
+  if (!match || !transaction_status) throw paymentError(400, "Data transaksi tidak valid");
 
-  // 2) cocokkan nominal dengan snapshot paket pada transaksi.
-  const transaction = await PaymentTransaction.findOne({ where: { order_id } });
-  if (!transaction) {
-    return res.status(404).json({
-      status: "fail",
-      message: "Transaksi tidak ditemukan",
-    });
-  }
-  if (Number(gross_amount) !== Number(transaction.amount_snapshot)) {
-    console.warn("[MIDTRANS] gross_amount tidak sesuai:", gross_amount);
-    return res.status(400).json({
-      status: "fail",
-      message: "Nominal transaksi tidak sesuai paket premium",
-    });
-  }
-
-  // 3) ekstrak user_id dari order_id berpola PREM-<user_id>-<ts>.
-  const match = ORDER_ID_RE.exec(order_id || "");
-  if (!match) {
-    return res.status(400).json({
-      status: "fail",
-      message: `order_id tidak dikenali: ${order_id}`,
-    });
-  }
-  const user_id = Number(match[1]);
-
-  // 4) bukan status lunas -> akui (200) tanpa mengubah apa pun.
-  //    Ini normal: Midtrans mengirim beberapa status (pending/expired/denied).
-  if (!STATUS_LUNAS.includes(transaction_status)) {
-    await transaction.update({
-      status: transaction_status,
-      signature_verified: true,
-      raw_status: body,
-    });
-    return res.status(200).json({
-      status: "success",
-      message: `Status '${transaction_status}' diterima, tidak ada perubahan premium`,
-    });
-  }
-
-  // 5) capture kartu kredit/one-klik: tunggu peninjauan fraud sebelum memberi akses.
-  if (transaction_status === "capture") {
-    if (fraud_status && fraud_status !== "accept") {
-      await transaction.update({ status: "capture_pending", signature_verified: true, raw_status: body });
-      return res.status(200).json({
-        status: "success",
-        message: `Capture menunggu verifikasi fraud (${fraud_status}), premium belum diaktifkan`,
-      });
+  return sequelize.transaction(async (db) => {
+    const options = { transaction: db, lock: db.LOCK.UPDATE };
+    const payment = await PaymentTransaction.findOne({ where: { order_id }, ...options });
+    if (!payment || payment.user_id !== Number(match[1])) {
+      throw paymentError(404, "Transaksi tidak ditemukan");
     }
-  }
+    if (Number(gross_amount) !== Number(payment.amount_snapshot) ||
+        (currency && currency !== payment.currency)) {
+      throw paymentError(400, "Nominal atau mata uang transaksi tidak sesuai paket premium");
+    }
 
-  // 6) user harus masih ada.
-  const user = await User.findByPk(user_id);
-  if (!user) {
-    return res
-      .status(404)
-      .json({ status: "fail", message: `User dengan id ${user_id} tidak ditemukan` });
-  }
+    const paidStatus = STATUS_LUNAS.includes(transaction_status);
+    const accepted = paidStatus && String(status_code) === "200" &&
+      (!fraud_status || fraud_status === "accept");
+    const status = paidStatus && !accepted ? `${transaction_status}_pending` : transaction_status;
+    const changes = { status, raw_status: body, signature_verified: fromWebhook };
 
-  // 7) naikkan premium. Idempoten: dipanggil ulang (retry Midtrans) tetap aman.
-  if (!user.is_premium) {
-    const startsAt = new Date();
-    const plan = await PricingPlan.findByPk(transaction.plan_id);
-    const expiresAt = new Date(startsAt);
-    expiresAt.setDate(expiresAt.getDate() + (plan ? plan.duration_days : 30));
-    await user.update({ is_premium: true });
-    await transaction.update({
-      status: transaction_status,
-      paid_at: startsAt,
-      premium_starts_at: startsAt,
-      premium_expires_at: expiresAt,
-      signature_verified: true,
-      raw_status: body,
-    });
-    console.log(`[MIDTRANS] user ${user.id} -> PREMIUM (${transaction_status}, ${order_id})`);
-  } else {
-    await transaction.update({
-      status: transaction_status,
-      paid_at: transaction.paid_at || new Date(),
-      signature_verified: true,
-      raw_status: body,
-    });
-  }
+    // Jangan ulangi aktivasi, termasuk setelah paket kedaluwarsa atau dicabut.
+    if (payment.paid_at) {
+      if (!STATUS_MENUNGGU.includes(status) && !(payment.status === "settlement" && status === "capture")) {
+        await payment.update(changes, { transaction: db });
+      }
+      return;
+    }
+    if (!accepted) {
+      await payment.update(changes, { transaction: db });
+      return;
+    }
 
-  return res.status(200).json({
-    status: "success",
-    message: "Pembayaran diterima, akun Premium diaktifkan",
-    data: { user_id: user.id, is_premium: true, order_id, transaction_status },
+    const user = await User.findByPk(payment.user_id, options);
+    if (!user) throw paymentError(404, "User tidak ditemukan");
+    const paidAt = new Date();
+    changes.paid_at = paidAt;
+    if (!premiumActive(user)) {
+      const plan = await PricingPlan.findByPk(payment.plan_id, { transaction: db });
+      const expiresAt = new Date(paidAt);
+      expiresAt.setDate(expiresAt.getDate() + (plan?.duration_days ?? 30));
+      changes.premium_starts_at = paidAt;
+      changes.premium_expires_at = expiresAt;
+      await user.update({ is_premium: true, premium_expires_at: expiresAt }, { transaction: db });
+    }
+    await payment.update(changes, { transaction: db });
+    return { user_id: user.id, is_premium: true, order_id, transaction_status };
   });
 };
 
-module.exports = { listActivePricingPlans, createTransaction, midtransNotification };
+const midtransNotification = async (req, res) => {
+  const body = req.body || {};
+  if (!signatureValid(body)) {
+    return res.status(403).json({ status: "fail", message: "Verifikasi signature notifikasi gagal" });
+  }
+
+  const data = await applyPaymentStatus(body, true);
+  return res.status(200).json({
+    status: "success",
+    message: data ? "Pembayaran diterima, akun Premium diaktifkan" : "Status transaksi diterima",
+    data,
+  });
+};
+
+// Snap dapat mengembalikan 404 sebelum pelanggan memilih metode pembayaran.
+const fetchStatus = async (orderId) => {
+  try {
+    const result = await getSnap().transaction.status(orderId);
+    if (result.order_id === orderId && result.transaction_status) return result;
+  } catch (err) {
+    if (Number(err.httpStatusCode) === 404) return null;
+    console.warn("[MIDTRANS] Get Status gagal", orderId, err.httpStatusCode);
+  }
+  throw paymentError(502, "Status pembayaran belum dapat diverifikasi ke Midtrans. Coba cek lagi.");
+};
+
+// POST /payments/sync — cek juga order sebelumnya bila checkout terakhir ditinggalkan.
+const syncPayment = async (req, res) => {
+  const { user_id, user } = req.auth;
+  const respond = (message, hasPendingPayment = false) => res.status(200).json({
+    status: "success",
+    message,
+    data: {
+      user_id,
+      is_premium: premiumActive(user),
+      premium_expires_at: user.premium_expires_at,
+      has_pending_payment: hasPendingPayment,
+    },
+  });
+  if (premiumActive(user)) return respond("Premium aktif");
+
+  const orders = await PaymentTransaction.findAll({
+    attributes: ["order_id"],
+    where: { user_id, paid_at: null, status: STATUS_MENUNGGU },
+    order: [["id", "DESC"]],
+    limit: 5,
+  });
+  const pending = orders.filter(({ order_id }) => Number(ORDER_ID_RE.exec(order_id)?.[1]) === user_id);
+  if (!pending.length) {
+    await user.reload(); // Webhook bisa selesai setelah requireAuth membaca user.
+    return respond(premiumActive(user) ? "Premium aktif" : "Tidak ada pembayaran yang menunggu konfirmasi");
+  }
+  if (!MIDTRANS_SERVER_KEY) throw paymentError(503, "Layanan pembayaran belum dikonfigurasi");
+
+  const results = await Promise.allSettled(pending.map(({ order_id }) => fetchStatus(order_id)));
+  let failure;
+  for (const result of results) {
+    if (result.status === "rejected") {
+      failure = result.reason;
+    } else if (result.value && await applyPaymentStatus(result.value, false)) {
+      break;
+    }
+  }
+  await user.reload();
+  if (premiumActive(user)) return respond("Pembayaran terkonfirmasi. Premium aktif!");
+  if (failure) throw failure;
+  return respond("Pembayaran belum terkonfirmasi. Jika sudah membayar, cek lagi beberapa saat kemudian.", true);
+};
+
+module.exports = { listActivePricingPlans, createTransaction, midtransNotification, syncPayment };

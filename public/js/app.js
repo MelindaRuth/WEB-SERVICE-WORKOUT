@@ -239,7 +239,14 @@ $("#btnPwaUpdate")?.addEventListener("click", () => {
   });
 });
 
-navigator.serviceWorker?.addEventListener("controllerchange", () => window.location.reload());
+// Saat instalasi pertama, jangan putus pengecekan pembayaran yang sedang berjalan.
+if (navigator.serviceWorker) {
+  let controlled = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (controlled) window.location.reload();
+    controlled = true;
+  });
+}
 
 function updateTopbar() {
   $("#topbarActions").hidden = !state.user;
@@ -580,7 +587,8 @@ async function masukUser(id) {
     error: null,
   };
   await loadUser(id);
-  location.hash = state.user.role === "admin" ? "#/admin/dashboard" : "#/home";
+  // renderRoute dipanggil langsung, hindari permintaan ganda dari hashchange.
+  history.replaceState(null, "", state.user.role === "admin" ? "#/admin/dashboard" : "#/home");
   await renderRoute();
   toast(`Halo, ${state.user.username || state.user.nama}! 👋`);
 }
@@ -591,7 +599,8 @@ async function masukUser(id) {
 
 async function renderHome(app) {
   const u = state.user;
-  const activePlans = u.role === "user" ? await api.listActivePricingPlans() : { data: [] };
+  const premium = isPremiumActive(u);
+  const activePlans = u.role === "user" && !premium ? await api.listActivePricingPlans() : { data: [] };
   const today = todayISO();
   const nama = (u.username || u.nama || "athlete").toUpperCase();
 
@@ -698,16 +707,18 @@ async function renderHome(app) {
       </div>
     </div>
     <p class="fit-mono mt-2" style="font-size:.65rem">
-      ${u.gender ? `GENDER: ${esc(u.gender).toUpperCase()}` : "GENDER: BELUM DIISI"} · UMUR: ${umur || "—"} · ${u.is_premium ? `PREMIUM ✦${u.premium_expires_at ? ` · BERAKHIR ${esc(String(u.premium_expires_at).slice(0, 10))}` : ""}` : "FREE"}
+      ${u.gender ? `GENDER: ${esc(u.gender).toUpperCase()}` : "GENDER: BELUM DIISI"} · UMUR: ${umur || "—"} · ${premium ? `PREMIUM ✦${u.premium_expires_at ? ` · BERAKHIR ${esc(String(u.premium_expires_at).slice(0, 10))}` : ""}` : "FREE"}
     </p>
 
-    ${u.role === "user" ? `<section class="fit-card mt-3" id="premiumUpgradeCard">
-      <p class="fit-mono mb-1">${u.is_premium ? "PERPANJANG PREMIUM" : "UPGRADE KE PREMIUM"}</p>
-      <p class="mb-2">${u.is_premium ? "Perpanjangan akan ditambahkan setelah masa aktif yang sedang berjalan." : "Buka rekomendasi AI dan pemetaan equipment custom."}</p>
+    ${u.role === "user" && !premium ? `<section class="fit-card mt-3" id="premiumUpgradeCard">
+      <p class="fit-mono mb-1">UPGRADE KE PREMIUM</p>
+      <p class="mb-2">Buka rekomendasi AI dan pemetaan equipment custom.</p>
       ${activePlans.data.length ? `<div class="d-flex flex-wrap gap-2">
         <select id="premiumPlanSelect" class="form-select fit-input flex-fill">${activePlans.data.map((plan) => `<option value="${plan.id}">${esc(plan.name)} · Rp${num(plan.price)} · ${num(plan.duration_days)} hari</option>`).join("")}</select>
-        <button class="btn fit-btn-primary" id="btnSubscribe">${u.is_premium ? "PERPANJANG" : "PILIH PAKET"}</button>
+        <button class="btn fit-btn-primary" id="btnSubscribe">PILIH PAKET</button>
       </div>` : `<p class="fit-mono mb-0">Belum ada paket aktif.</p>`}
+      <button class="btn fit-chip mt-2" id="btnCheckPayment">CEK STATUS PEMBAYARAN</button>
+      <p class="small mt-2 mb-0" id="paymentMessage" role="status"></p>
     </section>` : ""}
 
     <h2 class="fit-section-title">Recent Sessions</h2>
@@ -743,13 +754,49 @@ async function renderHome(app) {
 
   $$(".fit-theme-opt").forEach((b) => b.addEventListener("click", () => applyTheme(b.dataset.theme)));
   $("#btnSubscribe")?.addEventListener("click", startPremiumCheckout);
+  $("#btnCheckPayment")?.addEventListener("click", () => checkPremiumPayment(true));
   applyTheme(currentTheme());
+  if ($("#btnCheckPayment")) checkPremiumPayment();
 }
+
+async function checkPremiumPayment(manual = false) {
+  const button = $("#btnCheckPayment");
+  if (!button || button.disabled) return;
+  const subscribe = $("#btnSubscribe");
+  const message = $("#paymentMessage");
+  const user = state.user;
+  button.disabled = true;
+  if (subscribe) subscribe.disabled = true;
+  message.textContent = "Memeriksa pembayaran…";
+  try {
+    const result = await api.syncPayment();
+    if (state.user !== user || result.data.user_id !== user.id) return;
+    if (result.data.is_premium) {
+      user.is_premium = true;
+      user.premium_expires_at = result.data.premium_expires_at;
+      toast("Premium aktif! Fitur Premium sudah bisa digunakan.");
+      if (currentRoute() === "home") await renderRoute();
+    } else {
+      message.textContent = manual || result.data.has_pending_payment ? result.message : "";
+    }
+  } catch (err) {
+    message.textContent = err.message;
+  } finally {
+    button.disabled = false;
+    if (subscribe) subscribe.disabled = false;
+  }
+}
+
+// Tombol Kembali dari Snap bisa memulihkan halaman tanpa DOMContentLoaded.
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted && state.user && currentRoute() === "home") renderRoute();
+});
 
 async function startPremiumCheckout() {
   const button = $("#btnSubscribe");
   if (!button) return;
   button.disabled = true;
+  $("#btnCheckPayment").disabled = true;
   const originalLabel = button.textContent;
   button.textContent = "MEMBUAT TRANSAKSI…";
   try {
@@ -760,6 +807,8 @@ async function startPremiumCheckout() {
   } catch (err) {
     toast(err.message, "danger");
     button.disabled = false;
+    const check = $("#btnCheckPayment");
+    if (check) check.disabled = false;
     button.textContent = originalLabel;
   }
 }
@@ -3014,8 +3063,8 @@ function bukaModalProfil() {
   $("#pfUmur").value = u.umur ?? "";
   $("#pfTinggi").value = u.tinggi_badan ?? "";
   $("#pfBerat").value = u.berat_badan ?? "";
-  $("#pfGoal").value = u.tujuan_fitness ?? "";
-  $("#pfEmail").textContent = `${u.email} · ${u.is_premium ? "PREMIUM" : "FREE"}`;
+  if ($("#pfGoal")) $("#pfGoal").value = u.tujuan_fitness ?? "";
+  $("#pfEmail").textContent = `${u.email} · ${isPremiumActive(u) ? "PREMIUM" : "FREE"}`;
   $("#pfError").textContent = "";
   $$("[data-gender]").forEach((b) => b.classList.toggle("active", b.dataset.gender === u.gender));
 }
@@ -3044,7 +3093,7 @@ function bindProfile() {
       gender: genderAktif ? genderAktif.dataset.gender : null,
       berat_badan: angkaAtauNull($("#pfBerat").value),
       tinggi_badan: angkaAtauNull($("#pfTinggi").value),
-      tujuan_fitness: $("#pfGoal").value.trim(),
+      tujuan_fitness: $("#pfGoal")?.value.trim(),
     };
 
     try {

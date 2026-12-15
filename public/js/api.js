@@ -179,6 +179,7 @@ const api = {
 
   /* ------------------------------ PAYMENT -------------------------- */
   listActivePricingPlans: () => request("/payments/plans"),
+  syncPayment: () => request("/payments/sync", { method: "POST" }),
   createPaymentTransaction: (planId) =>
     request("/payments/transaction", {
       method: "POST",
