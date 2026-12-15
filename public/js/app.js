@@ -186,6 +186,31 @@ function bindShell() {
     link.addEventListener("click", () => setSidebarOpen(false))
   );
 
+  const menuButton = $("#btnSidebar");
+  const menu = $("#navMenu");
+  const closeMenu = () => {
+    menu.hidden = true;
+    menuButton.setAttribute("aria-expanded", "false");
+    menuButton.setAttribute("aria-label", "Buka navigasi");
+  };
+  menuButton.addEventListener("click", () => {
+    menu.hidden = !menu.hidden;
+    menuButton.setAttribute("aria-expanded", String(!menu.hidden));
+    menuButton.setAttribute("aria-label", menu.hidden ? "Buka navigasi" : "Tutup navigasi");
+  });
+  menu.addEventListener("click", (event) => {
+    if (event.target.closest("a")) closeMenu();
+  });
+  document.addEventListener("click", (event) => {
+    if (!menu.hidden && !menu.contains(event.target) && !menuButton.contains(event.target)) closeMenu();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !menu.hidden) {
+      closeMenu();
+      menuButton.focus();
+    }
+  });
+
   // Satu listener untuk semua aset demo: kalau file belum ada (404), coba
   // ekstensi berikutnya dari daftar kandidat, lalu jatuh ke placeholder.
   document.addEventListener(
@@ -1468,10 +1493,21 @@ async function renderLog(app) {
 
   $("#filterEquipment").addEventListener("change", (e) => {
     state.exerciseFilters.equipment = e.target.value;
+    state.exercisePagination.offset = 0;
     renderLog(app);
   });
   $("#filterBodyPart").addEventListener("change", (e) => {
     state.exerciseFilters.body_part = e.target.value;
+    state.exercisePagination.offset = 0;
+    renderLog(app);
+  });
+  $("#exercisePrevious")?.addEventListener("click", () => {
+    state.exercisePagination.offset = Math.max(0, state.exercisePagination.offset - state.exercisePagination.limit);
+    renderLog(app);
+  });
+  $("#exerciseNext")?.addEventListener("click", () => {
+    if (state.exercisePagination.offset + state.exercisePagination.limit >= state.exercisePagination.total) return;
+    state.exercisePagination.offset += state.exercisePagination.limit;
     renderLog(app);
   });
   $("#filterCategory").addEventListener("change", (e) => {

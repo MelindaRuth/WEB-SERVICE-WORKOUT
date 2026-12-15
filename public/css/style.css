@@ -1014,6 +1014,49 @@ textarea.fit-input {
   .fit-ex-grid {
     grid-template-columns: 1fr;
   }
+}
+
+@media (max-width: 767px) {
+  .fit-menu-btn {
+    display: none;
+  }
+
+  .fit-menu-panel {
+    display: none;
+  }
+}
+
+@media (min-width: 768px) {
+  .fit-menu-btn {
+    display: grid;
+  }
+
+  .fit-menu-panel {
+    position: fixed;
+    top: 57px;
+    right: auto;
+    bottom: 0;
+    left: 0;
+    width: min(250px, 85vw);
+    max-height: calc(100vh - 57px);
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    border-radius: 0 12px 12px 0;
+  }
+
+  .fit-menu-panel .nav-item {
+    padding: 14px 16px;
+  }
+
+  .fit-bottomnav {
+    display: none;
+  }
+
+  .fit-main {
+    padding-bottom: 28px;
+  }
   .fit-stat-grid {
     grid-template-columns: 1fr 1fr;
   }
