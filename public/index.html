@@ -20,6 +20,19 @@
     <!-- ============================ TOPBAR ============================ -->
     <header class="fit-topbar">
       <div class="fit-brand">
+        <button
+          class="fit-menu-btn"
+          id="btnSidebar"
+          type="button"
+          hidden
+          aria-label="Buka navigasi"
+          aria-controls="navMenu"
+          aria-expanded="false"
+        >
+          <span></span>
+          <span></span>
+          <span></span>
+        </button>
         <span class="fit-brand-text">FITAI</span>
       </div>
       <div class="fit-topbar-right">
@@ -44,7 +57,15 @@
           <span id="avatarLetter">F</span>
         </button>
       </div>
+
     </header>
+
+    <nav class="fit-menu-panel" id="navMenu" aria-label="Navigasi utama" hidden>
+      <a href="#/home" class="nav-item" data-route="home"><span>⚡</span>HOME</a>
+      <a href="#/log" class="nav-item" data-route="log"><span>📋</span>LOG</a>
+      <a href="#/coach" class="nav-item" data-route="coach"><span>✦</span>AI COACH</a>
+      <a href="#/progress" class="nav-item" data-route="progress"><span>📈</span>PROGRESS</a>
+    </nav>
 
     <!-- ============================ MAIN ============================== -->
     <main class="fit-main" id="app">

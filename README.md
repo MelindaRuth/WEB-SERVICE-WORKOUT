@@ -271,7 +271,7 @@ UI berada di `/app`.
 |----------------------|----------------------------------------------------------------------------------|
 | **Auth** (sebelum masuk) | `POST /users/login` (tab MASUK), `POST /users` (tab DAFTAR), lalu `GET /users/:id` |
 | **Home** `#/home`    | `GET /users/:id` (log ikut terbawa) — streak, statistik, weekly activity, body metrics, recent sessions + **toggle dark/light** |
-| **Log** `#/log`      | `GET /exercises` (filter equipment & bagian tubuh), `POST /exercises` (mode CUSTOM), `POST /workout-logs` |
+| **Log** `#/log`      | `GET /exercises` (filter equipment & bagian tubuh + pagination), `POST /exercises` (mode CUSTOM), `POST /workout-logs` |
 | **AI Coach** `#/coach` | `POST /recommendations/generate` (Free = template DB, Premium = Gemini + fallback 502/504) |
 | **Progress** `#/progress` | Statistik dan riwayat sesi dengan filter tanggal, gerakan, equipment & bagian tubuh serta pagination |
 | **Profil** (tombol kanan atas) | `PUT /users/:id` — username, gender (male/female), umur, berat & tinggi badan |

@@ -27,6 +27,7 @@ const state = {
   details: {}, // logId -> log lengkap (dengan exercises + kolom pivot)
   exercises: [],
   exerciseFilters: { equipment: "", body_part: "" },
+  exercisePagination: { offset: 0, limit: 12, total: 0 },
   history: { from: "", to: "", keyword: "", equipment: "", body_part: "", offset: 0 },
   draft: { selectedIds: [], previewId: null, custom: false, namaCustom: "", set: 3, rep: 12, unit: "reps", weight: "" },
   coach: { durasi: 20, peralatan: ["Dumbbell"], note: "", result: null, error: null },
@@ -127,6 +128,31 @@ const currentTheme = () => localStorage.getItem(LS.theme) || "dark"; // default:
 function bindShell() {
   $("#btnTheme").addEventListener("click", toggleTheme);
 
+  const menuButton = $("#btnSidebar");
+  const menu = $("#navMenu");
+  const closeMenu = () => {
+    menu.hidden = true;
+    menuButton.setAttribute("aria-expanded", "false");
+    menuButton.setAttribute("aria-label", "Buka navigasi");
+  };
+  menuButton.addEventListener("click", () => {
+    menu.hidden = !menu.hidden;
+    menuButton.setAttribute("aria-expanded", String(!menu.hidden));
+    menuButton.setAttribute("aria-label", menu.hidden ? "Buka navigasi" : "Tutup navigasi");
+  });
+  menu.addEventListener("click", (event) => {
+    if (event.target.closest("a")) closeMenu();
+  });
+  document.addEventListener("click", (event) => {
+    if (!menu.hidden && !menu.contains(event.target) && !menuButton.contains(event.target)) closeMenu();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !menu.hidden) {
+      closeMenu();
+      menuButton.focus();
+    }
+  });
+
   // Satu listener untuk semua aset demo: kalau file belum ada (404), coba
   // ekstensi berikutnya dari daftar kandidat, lalu jatuh ke placeholder.
   document.addEventListener(
@@ -159,6 +185,7 @@ const currentRoute = () => {
 async function renderRoute() {
   const route = currentRoute();
   $$("#bottomnav .nav-item").forEach((a) => a.classList.toggle("active", a.dataset.route === route));
+  $$("#navMenu .nav-item").forEach((a) => a.classList.toggle("active", a.dataset.route === route));
   const app = $("#app");
   app.innerHTML = spinnerBlock();
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -181,6 +208,7 @@ async function loadUser(id) {
   state.logs = res.data.workout_logs || [];
   state.details = {};
   $("#bottomnav").hidden = false;
+  $("#btnSidebar").hidden = false;
   updateTopbar();
 }
 
@@ -255,6 +283,8 @@ function alertAuth(pesan, jenis = "danger") {
 
 function renderAuth(message, tab = "login") {
   $("#bottomnav").hidden = true;
+  $("#btnSidebar").hidden = true;
+  $("#navMenu").hidden = true;
   const app = $("#app");
   app.innerHTML = `
     <div class="fit-auth">
@@ -745,8 +775,14 @@ function bindDemoModal() {
 
 async function renderLog(app) {
   const d = state.draft;
-  const res = await api.listExercises({ limit: 100, ...state.exerciseFilters });
+  const pagination = state.exercisePagination;
+  const res = await api.listExercises({
+    limit: pagination.limit,
+    offset: pagination.offset,
+    ...state.exerciseFilters,
+  });
   state.exercises = res.data;
+  pagination.total = res.total;
 
   const today = todayISO();
   const groupsToday = groupByDate(state.logs.filter((l) => String(l.tanggal).slice(0, 10) === today));
@@ -817,6 +853,15 @@ async function renderLog(app) {
           })
           .join("")}
       </div>
+      ${
+        pagination.total > pagination.limit && !d.custom
+          ? `<nav class="d-flex align-items-center justify-content-between mb-3" aria-label="Pagination daftar gerakan">
+               <button class="btn fit-chip" id="exercisePrevious" ${pagination.offset === 0 ? "disabled" : ""}>← SEBELUMNYA</button>
+               <span class="fit-mono text-center">${Math.floor(pagination.offset / pagination.limit) + 1} / ${Math.ceil(pagination.total / pagination.limit)} · ${pagination.total} GERAKAN</span>
+               <button class="btn fit-chip" id="exerciseNext" ${pagination.offset + pagination.limit >= pagination.total ? "disabled" : ""}>SELANJUTNYA →</button>
+             </nav>`
+          : ""
+      }
 
       <div id="customBox" ${d.custom ? "" : "hidden"} class="mb-3">
         <input class="form-control fit-input" id="customName" placeholder="Exercise name…"
@@ -891,10 +936,21 @@ async function renderLog(app) {
 
   $("#filterEquipment").addEventListener("change", (e) => {
     state.exerciseFilters.equipment = e.target.value;
+    state.exercisePagination.offset = 0;
     renderLog(app);
   });
   $("#filterBodyPart").addEventListener("change", (e) => {
     state.exerciseFilters.body_part = e.target.value;
+    state.exercisePagination.offset = 0;
+    renderLog(app);
+  });
+  $("#exercisePrevious")?.addEventListener("click", () => {
+    state.exercisePagination.offset = Math.max(0, state.exercisePagination.offset - state.exercisePagination.limit);
+    renderLog(app);
+  });
+  $("#exerciseNext")?.addEventListener("click", () => {
+    if (state.exercisePagination.offset + state.exercisePagination.limit >= state.exercisePagination.total) return;
+    state.exercisePagination.offset += state.exercisePagination.limit;
     renderLog(app);
   });
 
